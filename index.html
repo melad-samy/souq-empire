@@ -303,6 +303,15 @@ input[type=number]{-moz-appearance:textfield}
 .payoffbox{margin-top:8px;padding:10px 12px;border:1px solid var(--warn,#b45309);border-radius:var(--radius-sm);background:var(--surface2)}
 .payoffbox p{margin:0 0 8px;font-size:12.5px}
 
+.shortnote{margin:6px 0 8px;padding:8px 10px;border-radius:var(--radius-sm);background:var(--surface2);border:1px solid var(--border);font-size:11.5px;line-height:1.5;color:var(--ink)}
+.shortnote.bad{border-color:var(--bad);color:var(--bad)}
+
+.exprow{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:8px;background:var(--surface)}
+.exprow small{display:block;color:var(--muted);font-size:11.5px;margin-top:3px;line-height:1.5}
+.exprow small b.bad{color:var(--bad)}
+.progbar{height:7px;border-radius:6px;background:var(--surface2);overflow:hidden;margin-top:6px;border:1px solid var(--border)}
+.progbar span{display:block;height:100%;background:var(--primary)}
+
 </style>
 </head>
 <body>
@@ -330,7 +339,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:47 · 3bf58322';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 18:06 · 7af6b6cf';
 
 const CFG = {
   dayMs: 60000,
@@ -801,6 +810,7 @@ const EXPORT_COUNTRIES = [
   { id: 'uk', name: 'بريطانيا', prem: 0.12, shipF: 1.45, days: 11 }
 ];
 const EXPORT_MIN_DAY = 12;
+const EXPORT_DEPOSIT = 0.28;
 const EXP = id => EXPORT_COUNTRIES.find(c => c.id === id) || EXPORT_COUNTRIES[0];
 
 function newExports() {
@@ -904,23 +914,70 @@ function maybeExportOffer(G) {
   return o;
 }
 
+function exportMoney(o) {
+  const total = o.qty * o.unitPrice;
+  const deposit = Math.round(total * EXPORT_DEPOSIT);
+  return { total, deposit, balance: total - deposit };
+}
+function exportPlan(G, o) {
+  const have = factoryFinished(G, o.productId).qty;
+  const missing = Math.max(0, o.qty - have);
+  const f = G.factories[o.factoryIdx] || G.factories.find(x => x.type === o.factoryType);
+  const cap = f ? Math.max(1, factoryCapacity(f)) : 1;
+  const prodDays = Math.ceil(missing / cap);
+  const deadline = G.day + prodDays + o.transitDays + (missing ? 2 : 0);
+  const rc = RECIPES.find(r => r.factoryId === o.factoryType && r.output === o.productId);
+  const rawShort = [];
+  if (missing > 0 && rc) {
+    for (const inp of rc.inputs) {
+      const need = inp.qty * missing;
+      const haveRaw = G.rawStock[inp.rawId] || 0;
+      if (haveRaw < need) rawShort.push({ name: RAW[inp.rawId].name.ar, need: Math.ceil(need), have: Math.floor(haveRaw) });
+    }
+  }
+  return { have, missing, prodDays, deadline, cap, rc, rawShort, canMake: rawShort.length === 0, hasFactory: !!f, factoryIdx: f ? G.factories.indexOf(f) : -1 };
+}
+
 function acceptExport(G, offerId) {
   if (!G.exports) G.exports = newExports();
   const X = G.exports;
   const o = X.offers.find(x => x.id === offerId);
   if (!o) return { ok: false, error: 'العرض ده مش موجود.' };
-  const have = factoryFinished(G, o.productId).qty;
-  if (have < o.qty) return { ok: false, error: 'مش كفاية إنتاج جاهز: عندك ' + fmt(have) + ' من ' + fmt(o.qty) + ' عبوة.' };
-  if (G.cash < o.shipCost) return { ok: false, error: 'مش كفاية كاش للشحن (' + money(o.shipCost) + ').' };
-  takeFactoryFinished(G, o.productId, o.qty);
+  const plan = exportPlan(G, o);
+  if (plan.missing > 0 && !plan.hasFactory) return { ok: false, error: 'مفيش مصنع ينتج البضاعة دي.' };
+  const pay = exportMoney(o);
+  if (G.cash + pay.deposit < o.shipCost) return { ok: false, error: 'مش كفاية كاش للشحن (' + money(o.shipCost) + ').' };
+  G.cash = Math.round((G.cash + pay.deposit) * 100) / 100;
+  X.totalRevenue = (X.totalRevenue || 0) + pay.deposit;
+  // reserve whatever finished output he already has
+  if (plan.have > 0) takeFactoryFinished(G, o.productId, Math.min(plan.have, o.qty));
   G.cash = Math.round((G.cash - o.shipCost) * 100) / 100;
   X.offers = X.offers.filter(x => x.id !== o.id);
-  X.ships.unshift({
-    id: o.id, countryId: o.countryId, productId: o.productId, factoryType: o.factoryType, qty: o.qty, unitPrice: o.unitPrice,
-    shipCost: o.shipCost, acceptedDay: G.day, arriveDay: G.day + o.transitDays, deadlineDay: o.deadlineDay
-  });
-  notify(G, 'info', 'اتفقنا على شحنة ' + fmt(o.qty) + ' ' + PROD[o.productId].name + ' لـ' + EXP(o.countryId).name + ' — توصل يوم ' + (G.day + o.transitDays) + '.');
-  return { ok: true, arriveDay: G.day + o.transitDays, deadlineDay: o.deadlineDay, shipCost: o.shipCost };
+  const missing = plan.missing;
+  const ship = {
+    id: o.id, countryId: o.countryId, productId: o.productId, factoryType: o.factoryType, factoryIdx: plan.factoryIdx,
+    qty: o.qty, needQty: o.qty, collected: Math.min(plan.have, o.qty), unitPrice: o.unitPrice, shipCost: o.shipCost,
+    total: pay.total, deposit: pay.deposit, balance: pay.balance,
+    transitDays: o.transitDays, acceptedDay: G.day, deadlineDay: plan.deadline,
+    status: missing > 0 ? 'producing' : 'sailing',
+    arriveDay: missing > 0 ? 0 : G.day + o.transitDays
+  };
+  X.ships.unshift(ship);
+  // start the production run for the missing units
+  let started = 0;
+  if (missing > 0 && plan.rc) {
+    const r = startJob(G, plan.factoryIdx, plan.rc.id, missing);
+    if (r.ok) started = missing;
+    else {
+      // start with whatever the raw stock allows
+      let maxQty = Infinity;
+      for (const inp of plan.rc.inputs) maxQty = Math.min(maxQty, Math.floor((G.rawStock[inp.rawId] || 0) / inp.qty));
+      if (isFinite(maxQty) && maxQty > 0) { const r2 = startJob(G, plan.factoryIdx, plan.rc.id, maxQty); if (r2.ok) started = maxQty; }
+    }
+  }
+  notify(G, 'good', 'عربون ' + money(pay.deposit) + ' دخل الكاش على شحنة ' + fmt(o.qty) + ' ' + PROD[o.productId].name + ' لـ' + EXP(o.countryId).name + ' — الباقي ' + money(pay.balance) + ' عند الوصول' +
+    (missing > 0 ? '، ومحتاج تنتج ' + fmt(missing) + ' عبوة قبل يوم ' + plan.deadline + '.' : ' يوم ' + ship.arriveDay + '.'));
+  return { ok: true, arriveDay: ship.arriveDay, deadlineDay: plan.deadline, shipCost: o.shipCost, missing, started, rawShort: plan.rawShort, deposit: pay.deposit, balance: pay.balance, total: pay.total };
 }
 
 function refuseExport(G, offerId) {
@@ -936,9 +993,23 @@ function settleExports(G) {
   if (!X || !X.ships || !X.ships.length) return [];
   const out = [], keep = [];
   for (const s of X.ships) {
+    if (s.status === 'producing') {
+      const avail = factoryFinished(G, s.productId).qty;
+      if (avail > 0) {
+        const take = Math.min(avail, (s.needQty || s.qty) - (s.collected || 0));
+        if (take > 0) { takeFactoryFinished(G, s.productId, take); s.collected = (s.collected || 0) + take; }
+      }
+      if ((s.collected || 0) >= (s.needQty || s.qty)) {
+        s.status = 'sailing';
+        s.arriveDay = G.day + (s.transitDays || 4);
+        notify(G, 'good', 'الشحنة لـ' + EXP(s.countryId).name + ' اكتملت (' + fmt(s.needQty || s.qty) + ' عبوة) وطلعت — توصل يوم ' + s.arriveDay + '.');
+      }
+      keep.push(s);
+      continue;
+    }
     if (s.arriveDay > G.day) { keep.push(s); continue; }
     const onTime = G.day <= s.deadlineDay;
-    const gross = s.qty * s.unitPrice;
+    const gross = s.balance !== undefined ? s.balance : s.qty * s.unitPrice;
     const cash = Math.round((onTime ? gross : gross * 0.6) * 100) / 100;
     G.cash = Math.round((G.cash + cash) * 100) / 100;
     X.totalRevenue += cash;
@@ -953,7 +1024,7 @@ function settleExports(G) {
       G.stores.forEach(st => { st.rep = clamp(st.rep - 2.5, 0, 100); });
       notify(G, 'warn', 'شحنة ' + c.name + ' اتأخرت عن الميعاد — دخل ' + money(cash) + ' بس والسمعة نزلت.');
     }
-    const rec = { id: s.id, countryId: s.countryId, productId: s.productId, qty: s.qty, unitPrice: s.unitPrice, shipCost: s.shipCost, acceptedDay: s.acceptedDay, arriveDay: s.arriveDay, deadlineDay: s.deadlineDay, doneDay: G.day, cash, onTime };
+    const rec = { id: s.id, countryId: s.countryId, productId: s.productId, qty: s.qty, unitPrice: s.unitPrice, shipCost: s.shipCost, deposit: s.deposit, balance: s.balance, acceptedDay: s.acceptedDay, arriveDay: s.arriveDay, deadlineDay: s.deadlineDay, doneDay: G.day, cash, onTime };
     X.done.unshift(rec);
     if (X.done.length > 12) X.done.length = 12;
     out.push(rec);
@@ -2730,8 +2801,10 @@ function viewExport() {
   const offers = X.offers.slice().sort((a, b) => a.expiresDay - b.expiresDay).map(o => {
     const c = EXP(o.countryId), p = PROD[o.productId];
     const fin = factoryFinished(G, o.productId);
-    const enough = fin.qty >= o.qty;
-    const gross = o.qty * o.unitPrice;
+    const plan = exportPlan(G, o);
+    const enough = plan.missing === 0;
+    const pay = exportMoney(o);
+    const gross = pay.total;
     const profit = gross - o.shipCost - o.qty * p.cost;
     const fname = FACT[o.factoryType] ? FACT[o.factoryType].name.ar : 'مصنعك';
     return [
@@ -2741,23 +2814,49 @@ function viewExport() {
       '<div class="grid2 tight">',
       stat('سعر الوحدة', money(o.unitPrice), 'good'),
       stat('إجمالي البيع', money(gross), 'good'),
+      stat('عربون فوري', money(pay.deposit), 'good'),
+      stat('الباقي عند الوصول', money(pay.balance)),
       stat('الشحن', money(o.shipCost), 'bad'),
       stat('مدة الشحن', o.transitDays + ' يوم'),
       stat('آخر ميعاد للتسليم', 'يوم ' + o.deadlineDay),
       stat('المطلوب / الجاهز', fmt(o.qty) + ' / ' + fmt(fin.qty), enough ? 'good' : 'bad'),
       '</div>',
-      '<p class="muted small">ربح متوقع ' + money(profit) + ' · السعر المحلي ' + money(p.marketPrice) + ' يعني زيادة ' + Math.round((o.unitPrice / p.marketPrice - 1) * 100) + '٪.</p>',
-      enough
-        ? '<div class="rowgap"><button class="btn sm" data-a="acceptexport" data-v="' + o.id + '">اقبل الشحنة</button><button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button></div>'
-        : '<div class="rowgap"><span class="chip bad">ناقص ' + fmt(o.qty - fin.qty) + ' عبوة</span><button class="btn sm" data-a="tab" data-v="factories">شغّل إنتاج في المصنع</button><button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button></div>',
+      '<p class="muted small">عربون فوري ' + money(pay.deposit) + ' ج.م · الباقي ' + money(pay.balance) + ' عند الوصول · ربح متوقع ' + money(profit) + ' · زيادة ' + Math.round((o.unitPrice / p.marketPrice - 1) * 100) + '٪ عن السعر المحلي.</p>',
+      (plan.missing > 0
+        ? '<div class="shortnote' + ((plan.canMake && plan.prodDays <= 60) ? '' : ' bad') + '">ناقص ' + fmt(plan.missing) + ' عبوة — لازم تنتجها قبل يوم ' + plan.deadline + '.' +
+          (plan.hasFactory ? ' مصنعك بيعمل ' + fmt(plan.cap) + '/يوم يعني ' + plan.prodDays + ' يوم إنتاج + ' + o.transitDays + ' شحن.' : '') +
+          (plan.canMake ? '' : ' <b>الخام مش كفاية:</b> ' + plan.rawShort.map(r => r.name + ' (محتاج ' + fmt(r.need) + '، عندك ' + fmt(r.have) + ')').join('، ') + '.') +
+          (plan.canMake && plan.prodDays > 60 ? ' <b>ده وقت طويل:</b> قرّب الميعاد بتوسيع خط الإنتاج أو زيادة العمال.' : '') +
+          '</div>'
+        : ''),
+      '<div class="rowgap">' +
+        '<button class="btn sm" data-a="acceptexport" data-v="' + o.id + '">' + (plan.missing > 0 ? 'اقبل وابدأ الإنتاج' : 'اقبل الشحنة') + '</button>' +
+        '<button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button>' +
+      '</div>',
       '</section>'
     ].join('');
   }).join('');
-  const ships = X.ships.map(s => {
+  const producing = X.ships.filter(s => s.status === 'producing').map(s => {
+    const c = EXP(s.countryId), p = PROD[s.productId];
+    const need = s.needQty || s.qty;
+    const got = Math.round(s.collected || 0);
+    const owed = Math.max(0, need - got);
+    const f = G.factories.find(x => x.type === s.factoryType);
+    const cap = f ? Math.max(1, factoryCapacity(f)) : 1;
+    const daysLeft = Math.max(0, s.deadlineDay - G.day);
+    const canDo = owed <= cap * Math.max(0, daysLeft - (s.transitDays || 4));
+    return '<div class="exprow"><div class="row-between"><strong>' + c.name + '</strong>' + chip(got >= need ? 'اكتملت' : 'قيد الإنتاج', got >= need ? 'good' : 'warn') + '</div>' +
+      '<small>' + fmt(got) + ' / ' + fmt(need) + ' ' + p.name + ' · لسه عليك ' + fmt(owed) + ' عبوة</small>' +
+      '<div class="progbar"><span style="width:' + Math.min(100, Math.round(got / Math.max(1, need) * 100)) + '%"></span></div>' +
+      '<small>عربون مدفوع ' + money(s.deposit || 0) + ' · الباقي ' + money(s.balance || 0) + ' عند الوصول</small>' +
+      '<small>لازم تكتمل قبل يوم ' + s.deadlineDay + ' (باقي ' + daysLeft + ' يوم) · طاقة المصنع ' + fmt(cap) + '/يوم' +
+      (canDo ? '' : ' · <b class="bad">الوقت مش كفاية — هتتأخر وتاخد ٦٠٪ بس</b>') + '</small></div>';
+  }).join('');
+  const ships = X.ships.filter(s => s.status !== 'producing').map(s => {
     const c = EXP(s.countryId), p = PROD[s.productId];
     const left = Math.max(0, s.arriveDay - G.day);
     const late = s.arriveDay > s.deadlineDay;
-    return '<div class="warnrow"><strong>' + c.name + '</strong><span>' + fmt(s.qty) + ' ' + p.name + ' · توصل بعد ' + left + ' يوم · ' + money(s.qty * s.unitPrice) + ' · ' + (late ? chip('متأخرة عن الميعاد', 'bad') : chip('في الميعاد', 'good')) + '</span></div>';
+    return '<div class="warnrow"><strong>' + c.name + '</strong><span>' + fmt(s.needQty || s.qty) + ' ' + p.name + ' · توصل بعد ' + left + ' يوم · الباقي ' + money(s.balance !== undefined ? s.balance : (s.needQty || s.qty) * s.unitPrice) + ' · ' + (late ? chip('متأخرة عن الميعاد', 'bad') : chip('في الميعاد', 'good')) + '</span></div>';
   }).join('');
   const done = X.done.slice(0, 6).map(d => {
     const c = EXP(d.countryId), p = PROD[d.productId];
@@ -2768,12 +2867,14 @@ function viewExport() {
     '<p class="muted small">عروض من بلاد برة على بضاعة مصانعك: بتحمّل من الإنتاج الجاهز في المصنع، بسعر أعلى من المحلي، وبتشحن وتوصل بعد أيام. اللي يوصل في الميعاد بيرفع السمعة وبيفتحلك عميل متكرر.</p>',
     '<div class="grid2 tight">',
     stat('عروض مستنية', pending),
-    stat('شحنات في الطريق', X.ships.length),
+    stat('شحنات في الطريق', X.ships.filter(s => s.status !== 'producing').length),
+    stat('مقبول وبيتنفّذ', X.ships.filter(s => s.status === 'producing').length),
     stat('إجمالي إيراد التصدير', money(X.totalRevenue), X.totalRevenue ? 'good' : ''),
     stat('صافي ربح التصدير', money(X.totalProfit), X.totalProfit >= 0 ? 'good' : 'bad'),
     '</div></section>',
     made.length ? '' : '<section class="card"><h2>لسه معندكش مصنع</h2><p class="muted small">التصدير بيعتمد على إنتاج مصانعك — اشترِ مصنع وابدأ الإنتاج عشان توصلك عروض تصدير.</p><button class="btn sm" data-a="tab" data-v="factories">روح للمصانع</button></section>',
     (pending || !made.length) ? offers : '<section class="card"><p class="muted">مفيش عروض جديدة دلوقتي. العروض بتوصل كل كام يوم — وكل ما مصانعك تنتج أكتر، العروض تكبر.</p></section>',
+    (producing ? '<section class="card"><h2>مقبول — بيتنفّذ</h2>' + producing + '</section>' : ''),
     '<section class="card"><h2>شحنات في الطريق</h2>' + (ships || '<p class="muted">مفيش شحنات متحركة.</p>') + '</section>',
     done ? '<section class="card"><h2>آخر الشحنات اللي وصلت</h2>' + done + '</section>' : ''
   ].join('');
@@ -2899,7 +3000,7 @@ function act(a, ds) {
     case 'togglestore': toggleStore(G, v); render(); break;
     case 'openstore': UI.storeView = v; render(); break;
     case 'openexports': UI.tab = 'export'; G.settings.lastTab = 'export'; markExportsSeen(); save(G); render(); break;
-    case 'acceptexport': { const res = acceptExport(G, v); toast(res.ok ? 'اتفقنا — الشحنة توصل يوم ' + res.arriveDay : res.error, res.ok ? 'good' : 'bad'); if (res.ok) save(G); render(); break; }
+    case 'acceptexport': { const res = acceptExport(G, v); toast(res.ok ? 'العربون ' + money(res.deposit) + ' دخل الكاش' + (res.missing > 0 ? ' — لازم تنتج ' + fmt(res.missing) + ' عبوة قبل يوم ' + res.deadlineDay : ' — الباقي ' + money(res.balance) + ' عند الوصول') : res.error, res.ok ? 'good' : 'bad'); if (res.ok) save(G); render(); break; }
     case 'refuseexport': { const res = refuseExport(G, v); toast(res.ok ? 'اترفض — مفيش أي تكلفة' : res.error, 'info'); if (res.ok) save(G); render(); break; }
     case 'closestore': UI.storeView = null; render(); break;
     case 'takeloan': { const r = takeLoan(G, v); toast(r.ok ? 'تم صرف ' + money(r.offer.amount) + ' — القسط ' + money(r.offer.daily) + '/يوم' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
@@ -3123,7 +3224,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('resize', measureNav);
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
-  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, jobRemaining, jobEta, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
+  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, jobRemaining, jobEta, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, exportPlan, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
   Object.assign(window.SOUQ, { TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
