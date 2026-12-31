@@ -269,6 +269,21 @@ input[type=number]{-moz-appearance:textfield}
 
 .backbtn{display:inline-block;margin-bottom:8px;background:var(--surface2);border:1px solid var(--border);color:var(--primary)}
 
+.rawrow{display:block}
+.rawhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rawinfo{min-width:0}
+.rawinfo strong{display:block;font-size:13.5px}
+.rawinfo small{display:block;font-size:11px;color:var(--muted)}
+.qbuy{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+.qbuy input{width:66px;font-family:inherit;font-size:14px;padding:7px 4px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--ink);text-align:center}
+.qbuy .btn{white-space:nowrap;font-size:12px;padding:8px 10px}
+.rawfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap}
+.qquick{display:flex;gap:5px}
+.qquick .qbtn{width:38px;flex:0 0 38px;font-family:inherit;font-size:11.5px;padding:6px 0;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--ink);cursor:pointer}
+.qquick .qbtn:active{background:var(--primary);color:#fff}
+.rawnote{flex:0 0 auto;font-size:10.5px;color:var(--muted);text-align:end;white-space:nowrap}
+.rawnote.bad{color:var(--bad)}
+
 </style>
 </head>
 <body>
@@ -296,7 +311,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:25 · 1f5210ff';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:29 · 4817fbbf';
 
 const CFG = {
   dayMs: 60000,
@@ -1321,7 +1336,7 @@ function buyUpgrade(G, storeId, upId) {
   if (lvl >= u.maxLevel) return { ok: false, error: 'وصلت لأقصى مستوى.' };
   if (u.minStage && G.stage < u.minStage) return { ok: false, error: 'الترقية دي بتتفتح في المرحلة الثانية.' };
   const cost = Math.round(u.baseCost * Math.pow(1.65, lvl));
-  if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية.' };
+  if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية — ناقص ' + fmt(cost - G.cash) + ' ج.م.' };
   G.cash -= cost;
   store.upgrades[upId] = lvl + 1;
   if (upId === 'facade') store.rep = Math.min(100, store.rep + 7);
@@ -1769,7 +1784,7 @@ const TABS = [
 ];
 
 let G = load() || newGame();
-const UI = { tab: G.settings.lastTab || 'home', cart: null, deptCart: null, farmCrop: null, renaming: null, storeView: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
+const UI = { tab: G.settings.lastTab || 'home', rawQty: {}, cart: null, deptCart: null, farmCrop: null, renaming: null, storeView: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
 
 /* ---------- tiny bits ---------- */
 const el = id => document.getElementById(id);
@@ -2468,15 +2483,58 @@ function viewFactories() {
   const buyable = FACTORIES.filter(d => !G.factories.some(f => f.type === d.id)).map(d =>
     '<div class="upg"><div><strong>' + d.name.ar + '</strong><small>' + d.blurb.ar + ' · ' + d.baseCapacity + ' وحدة/يوم</small></div>' +
     '<button class="mini" data-a="buyfactory" data-v="' + d.id + '">' + fmt(d.cost) + '</button></div>').join('');
-  const rawMarket = RAWS.map(r =>
-    '<div class="cartrow"><div><strong>' + r.name.ar + '</strong><small>' + r.price + ' ج.م · عندك ' + fmt1(G.rawStock[r.id] || 0) + '</small></div>' +
-    '<div class="stepper"><button data-a="buyraw" data-v="' + r.id + '" data-q="10">+10</button><button data-a="buyraw" data-v="' + r.id + '" data-q="50">+50</button></div></div>').join('');
+  const rawMarket = RAWS.map(r => {
+    const q = rawQtyOf(r.id);
+    return '<div class="cartrow rawrow">' +
+      '<div class="rawhead">' +
+        '<div class="rawinfo"><strong>' + r.name.ar + '</strong><small>' + r.price + ' ج.م للوحدة · عندك <span data-have="' + r.id + '">' + fmt1(G.rawStock[r.id] || 0) + '</span></small></div>' +
+        '<div class="qbuy"><input type="number" min="1" step="1" inputmode="numeric" data-inp="rawqty" data-rid="' + r.id + '" value="' + q + '">' +
+        '<button class="btn sm" data-a="buyraw" data-v="' + r.id + '" data-buy="' + r.id + '">' + rawBuyLabel(r.id, q) + '</button></div>' +
+      '</div>' +
+      '<div class="rawfoot">' +
+        '<div class="qquick">' + [10, 50, 100, 500].map(n => '<button class="qbtn" data-a="rawset" data-v="' + r.id + '" data-q="' + n + '">' + n + '</button>').join('') + '</div>' +
+        '<div class="rawnote' + (rawCostOf(r.id, q) > G.cash ? ' bad' : '') + '" data-note="' + r.id + '">' + rawNote(r.id, q) + '</div>' +
+      '</div></div>';
+  }).join('');
   return [
     '<section class="card"><h1>المصانع</h1><p class="muted">حوّل المواد الخام لمنتجات — وانقلها لمتجرك أو بيعها بالجملة.</p></section>',
     owned,
     '<section class="card"><h2>مصانع للبيع</h2>' + (buyable || '<p class="muted">عندك كل المصانع.</p>') + '</section>',
-    '<section class="card"><h2>سوق المواد الخام</h2>' + rawMarket + '</section>'
+    '<section class="card"><div class="row-between"><h2>سوق المواد الخام</h2>' + chip('من غير حد أقصى', 'good') + '</div>' + rawMarket + '<p class="muted small" data-rawtotal>' + rawTotalText() + '</p></section>'
   ].join('');
+}
+
+function rawQtyOf(id) {
+  const q = Math.floor(UI.rawQty[id] || 10);
+  return q > 0 ? q : 10;
+}
+function rawCostOf(id, q) { return RAW[id].price * (q === undefined ? rawQtyOf(id) : q); }
+function rawNote(id, q) {
+  const cost = rawCostOf(id, q);
+  const short = Math.max(0, cost - G.cash);
+  if (short > 0) return 'الكاش مش كفاية — ناقص ' + money(short);
+  return 'التكلفة ' + money(cost);
+}
+function rawBuyLabel(id, q) {
+  return 'اشترِ · ' + fmt(rawCostOf(id, q));
+}
+function rawTotalText() {
+  const total = RAWS.reduce((a, r) => a + rawCostOf(r.id), 0);
+  return 'إجمالي اللي مختاره دلوقتي: ' + money(total) + (total > G.cash ? ' — أكتر من الكاش اللي معاك' : '');
+}
+function refreshRawRow(id) {
+  const q = rawQtyOf(id);
+  const note = document.querySelector('[data-note="' + id + '"]');
+  if (note) {
+    note.textContent = rawNote(id, q);
+    note.classList.toggle('bad', rawCostOf(id, q) > G.cash);
+  }
+  const btn = document.querySelector('[data-buy="' + id + '"]');
+  if (btn) btn.textContent = rawBuyLabel(id, q);
+  const have = document.querySelector('[data-have="' + id + '"]');
+  if (have) have.textContent = fmt1(G.rawStock[id] || 0);
+  const tot = document.querySelector('[data-rawtotal]');
+  if (tot) tot.textContent = rawTotalText();
 }
 function ts2(rc) {
   return rc.inputs.reduce((a, i) => a + i.qty * ((G.rawCost && G.rawCost[i.rawId]) || (RAW[i.rawId] ? RAW[i.rawId].price : 0)), 0) + rc.laborCost;
@@ -2753,7 +2811,13 @@ function act(a, ds) {
       toast(r.ok ? 'بدأ إنتاج ' + typed + ' وحدة — ' + r.days + ' يوم' : r.error, r.ok ? 'good' : 'bad');
       render(); break;
     }
-    case 'buyraw': { const r = buyRaw(G, v, +ds.q); toast(r.ok ? 'تم الشراء' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'rawset': { const q = Math.max(1, Math.floor(+ds.q || 10)); UI.rawQty[v] = q;
+      const inp = document.querySelector('input[data-inp="rawqty"][data-rid="' + v + '"]');
+      if (inp) inp.value = q;
+      refreshRawRow(v); break; }
+    case 'buyraw': { const q = rawQtyOf(v); const r = buyRaw(G, v, q);
+      toast(r.ok ? 'تم شراء ' + fmt(q) + ' من ' + RAW[v].name.ar + ' بـ ' + money(r.cost) : r.error, r.ok ? 'good' : 'bad');
+      if (r.ok) refreshRawRow(v); break; }
     case 'reload': location.replace(location.pathname + '?v=' + Date.now()); break;
     case 'save': save(G); toast('تم الحفظ', 'good'); break;
     case 'howto': UI.modal = howToModal(); render(); break;
@@ -2785,6 +2849,12 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (!t.dataset || !t.dataset.inp) return;
+  if (t.dataset.inp === 'rawqty') {
+    const q = Math.max(1, Math.floor(+t.value || 0));
+    UI.rawQty[t.dataset.rid] = q;
+    refreshRawRow(t.dataset.rid);
+    return;
+  }
   if (t.dataset.inp === 'cartqty' || t.dataset.inp === 'deptqty') {
     const val = Math.max(0, Math.floor(+t.value || 0));
     if (t.dataset.inp === 'cartqty') { UI.cart.items[t.dataset.pid] = val; refreshCartTotals(); }
