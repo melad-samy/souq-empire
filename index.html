@@ -240,6 +240,13 @@ input[type=number]{-moz-appearance:textfield}
 .harvestrow{display:flex;gap:6px;flex-wrap:wrap}
 .harvestrow .btn{flex:1 1 46%;margin-top:4px;text-align:center}
 
+.finished{border:1px solid #c8e6d0;background:#eef7f1;border-radius:var(--radius-sm);padding:9px;margin-bottom:8px}
+.finished small{display:block;color:var(--muted);font-size:11px}
+
+.workerrow{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin:6px 0;font-size:12.5px}
+.jobrow{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px;margin-bottom:6px;background:var(--surface2)}
+.jobrow small{display:block;color:var(--muted);font-size:11px}
+
 </style>
 </head>
 <body>
@@ -267,7 +274,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:42 · 676ef76a';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:45 · db133da3';
 
 const CFG = {
   dayMs: 60000,
@@ -748,10 +755,18 @@ function advanceDay(G) {
       if (job.daysLeft <= 0 && !job.done) {
         job.done = true;
         const rc = RECIPE[job.recipeId];
-        const p = PROD[rc.output];
-        if (p) addToStore(G.stores[0], rc.output, job.qty, job.unitCost, p.shelfLife ? G.day + p.shelfLife : 0);
-        G.stats.factoryUnits += job.qty;
-        notify(G, 'good', 'خلص إنتاج ' + job.qty + ' وحدة من ' + rc.name.ar + ' ودخلت مخزن المتجر.');
+        if (!f.finished) f.finished = [];
+        const outQty = Math.round(job.qty * (1 + 0.08 * (f.quality || 0)));
+        const batch = { id: job.id, recipeId: job.recipeId, qty: outQty, unitCost: Math.round((job.unitCost * job.qty / Math.max(1, outQty)) * 100) / 100, quality: f.quality || 0, day: G.day };
+        G.stats.factoryUnits += outQty;
+        if (f.autoSell) {
+          const cash = finishedValue(batch, 'wholesale');
+          G.cash += cash;
+          notify(G, 'good', 'البيع التلقائي: اتباع ' + outQty + ' ' + rc.name.ar + ' بالجملة بـ ' + money(cash) + '.');
+        } else {
+          f.finished.push(batch);
+          notify(G, 'good', 'خلص إنتاج ' + outQty + ' وحدة من ' + rc.name.ar + ' — قرر: تنقلها للمتجر ولا تبيعها بالجملة؟');
+        }
       }
     }
     f.jobs = f.jobs.filter(j => !j.done);
@@ -843,6 +858,10 @@ function advanceDay(G) {
     rep.unitsSold += line.unitsSold; rep.demandTotal += line.demandTotal; rep.stockouts += line.stockouts;
     rep.byStore[store.id] = Math.round(line.net);
   }
+
+  // factory wages
+  const factoryWages = G.factories.reduce((a, f) => a + (f.workers || 0) * FACTORY_WAGE, 0);
+  if (factoryWages) { G.cash -= factoryWages; rep.other += factoryWages; }
 
   // farm wages
   if (G.farm && G.farm.workers) {
@@ -1304,7 +1323,7 @@ function buyFactory(G, type) {
   if (G.factories.some(x => x.type === type)) return { ok: false, error: 'عندك مصنع من النوع ده.' };
   if (G.cash < f.cost) return { ok: false, error: 'محتاج ' + money(f.cost) + '.' };
   G.cash -= f.cost;
-  G.factories.push({ type, level: 0, jobs: [] });
+  G.factories.push({ type, level: 0, quality: 0, workers: 0, jobs: [], finished: [], autoSell: false });
   notify(G, 'good', 'اشتريت ' + f.name.ar + '.');
   checkObjectives(G);
   save(G);
@@ -1321,9 +1340,100 @@ function upgradeFactory(G, idx) {
   save(G);
   return { ok: true };
 }
+const WHOLESALE_GOODS_RATE = 0.8;
+function finishedValue(batch, mode) {
+  const rc = RECIPE[batch.recipeId];
+  const p = rc ? PROD[rc.output] : null;
+  if (!p) return 0;
+  const qualityMult = 1 + 0.05 * (batch.quality || 0);
+  const unit = p.marketPrice * qualityMult * (mode === 'wholesale' ? WHOLESALE_GOODS_RATE : 1);
+  return Math.round(batch.qty * unit);
+}
+function deliverFinished(G, idx, batchId) {
+  const f = G.factories[idx];
+  if (!f || !f.finished) return { ok: false, error: 'مفيش إنتاج جاهز.' };
+  const b = f.finished.find(x => x.id === batchId);
+  if (!b) return { ok: false, error: 'الدفعة مش موجودة.' };
+  const rc = RECIPE[b.recipeId];
+  const p = PROD[rc.output];
+  const store = G.stores[0];
+  if (invTotal(store) + pendingUnitsFor(G, store.id) + b.qty > storeCap(store)) {
+    return { ok: false, error: 'مخزن ' + store.name + ' مش هيكفي — وسّع الرفوف أو بيعها بالجملة.' };
+  }
+  addToStore(store, rc.output, b.qty, b.unitCost, p.shelfLife ? G.day + p.shelfLife : 0);
+  f.finished = f.finished.filter(x => x.id !== batchId);
+  notify(G, 'good', 'نقلت ' + b.qty + ' ' + rc.name.ar + ' لمخزن ' + store.name + '.');
+  save(G);
+  return { ok: true, qty: b.qty };
+}
+function sellFinished(G, idx, batchId) {
+  const f = G.factories[idx];
+  if (!f || !f.finished) return { ok: false, error: 'مفيش إنتاج جاهز.' };
+  const b = f.finished.find(x => x.id === batchId);
+  if (!b) return { ok: false, error: 'الدفعة مش موجودة.' };
+  const rc = RECIPE[b.recipeId];
+  const cash = finishedValue(b, 'wholesale');
+  G.cash += cash;
+  f.finished = f.finished.filter(x => x.id !== batchId);
+  notify(G, 'good', 'بعت ' + b.qty + ' ' + rc.name.ar + ' بالجملة بـ ' + money(cash) + '.');
+  save(G);
+  return { ok: true, cash };
+}
+const FACTORY_WAGE = 75;
+const LINE_COST = 7700;
+const QUALITY_COST = 18000;
 function factoryCapacity(f) {
   const base = FACT[f.type] ? FACT[f.type].baseCapacity : 20;
-  return Math.round(base * (1 + 0.5 * f.level));
+  return Math.round(base * (1 + 0.5 * f.level) * (1 + 0.15 * (f.workers || 0)) * (1 + 0.1 * (f.quality || 0)));
+}
+function setFactoryWorkers(G, idx, delta) {
+  const f = G.factories[idx];
+  if (!f) return { ok: false, error: 'المصنع مش موجود.' };
+  const next = clamp((f.workers || 0) + delta, 0, 4);
+  if (next === f.workers) return { ok: false, error: next === 0 ? 'مفيش عمال.' : 'وصلت للحد الأقصى (4).' };
+  f.workers = next;
+  save(G);
+  return { ok: true, workers: next };
+}
+function expandLine(G, idx) {
+  const f = G.factories[idx];
+  if (!f) return { ok: false, error: 'المصنع مش موجود.' };
+  if (f.level >= 3) return { ok: false, error: 'خط الإنتاج في أقصى مستوى.' };
+  const cost = LINE_COST * (f.level + 1);
+  if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية (' + money(cost) + ').' };
+  G.cash -= cost;
+  f.level++;
+  save(G);
+  return { ok: true, cost };
+}
+function improveQuality(G, idx) {
+  const f = G.factories[idx];
+  if (!f) return { ok: false, error: 'المصنع مش موجود.' };
+  if ((f.quality || 0) >= 3) return { ok: false, error: 'الجودة في أقصى مستوى (3/3).' };
+  if (G.cash < QUALITY_COST) return { ok: false, error: 'الكاش مش كفاية (' + money(QUALITY_COST) + ').' };
+  G.cash -= QUALITY_COST;
+  f.quality = (f.quality || 0) + 1;
+  save(G);
+  return { ok: true, quality: f.quality };
+}
+function cancelJob(G, idx, jobId) {
+  const f = G.factories[idx];
+  if (!f) return { ok: false, error: 'المصنع مش موجود.' };
+  const job = f.jobs.find(j => j.id === jobId);
+  if (!job) return { ok: false, error: 'الطلب مش موجود.' };
+  const refund = Math.round(job.unitCost * job.qty * 0.5);
+  G.cash += refund;
+  f.jobs = f.jobs.filter(j => j.id !== jobId);
+  notify(G, 'info', 'ألغيت طلب ' + RECIPE[job.recipeId].name.ar + ' — رجع ' + money(refund) + ' من تكلفة الخامات.');
+  save(G);
+  return { ok: true, refund };
+}
+function toggleAutoSell(G, idx) {
+  const f = G.factories[idx];
+  if (!f) return { ok: false, error: 'المصنع مش موجود.' };
+  f.autoSell = !f.autoSell;
+  save(G);
+  return { ok: true, autoSell: f.autoSell };
 }
 function buyRaw(G, rawId, qty) {
   const r = RAW[rawId];
@@ -1357,7 +1467,7 @@ function startJob(G, idx, recipeId, qty) {
   }
   const unitCost = Math.round(((rawCost + rc.laborCost * qty) / qty) * 100) / 100;
   const days = Math.max(1, Math.ceil(qty / factoryCapacity(f)));
-  f.jobs.push({ id: uid('job'), recipeId, qty, daysLeft: days, unitCost, done: false });
+  f.jobs.push({ id: uid('job'), recipeId, qty, days, daysLeft: days, unitCost, done: false });
   notify(G, 'info', 'بدأ إنتاج ' + qty + ' من ' + rc.name.ar + ' — جاهز بعد ' + days + ' يوم.');
   save(G);
   return { ok: true, days };
@@ -1980,20 +2090,44 @@ function viewFactories() {
   const owned = G.factories.map((f, idx) => {
     const def = FACT[f.type];
     const recipes = RECIPES.filter(r => r.factoryId === f.type);
+    const sel = (UI.jobRecipe && UI.jobRecipe[idx]) || (recipes[0] && recipes[0].id);
+    const selRecipe = RECIPE[sel];
     const jobs = f.jobs.map(j => {
       const rc = RECIPE[j.recipeId];
-      return '<div class="warnrow"><strong>' + rc.name.ar + '</strong><span>' + j.qty + ' وحدة · باقي ' + j.daysLeft + ' يوم</span></div>';
+      const produced = Math.max(0, Math.round(j.qty * (1 - j.daysLeft / Math.max(1, j.days))));
+      return '<div class="jobrow"><div><strong>' + rc.name.ar + '</strong><small>باقي: ' + fmt(produced) + ' / ' + fmt(j.qty) + ' · ' + j.daysLeft + ' يوم</small></div>' +
+        '<button class="mini bad" data-a="canceljob" data-idx="' + idx + '" data-v="' + j.id + '">إلغاء</button></div>';
     }).join('');
-    const recs = recipes.map(rc => {
-      const canMake = rc.inputs.every(i => (G.rawStock[i.rawId] || 0) >= i.qty);
-      return '<div class="upg"><div><strong>' + rc.name.ar + '</strong><small>' + rc.inputs.map(i => Math.round(i.qty * 10) / 10 + ' ' + RAW[i.rawId].name.ar).join(' + ') + ' · عمالة ' + rc.laborCost + '/وحدة</small></div>' +
-        '<div class="upgright"><input type="number" min="1" class="qtyin" data-inp="jobqty" data-idx="' + idx + '" data-rid="' + rc.id + '" value="10">' +
-        '<button class="mini ' + (canMake ? '' : 'off') + '" data-a="startjob" data-idx="' + idx + '" data-v="' + rc.id + '">ابدأ</button></div></div>';
+    const batches = (f.finished || []).map(b => {
+      const rc = RECIPE[b.recipeId];
+      return '<div class="finished"><div class="row-between"><strong>' + rc.name.ar + '</strong><span class="chip">' + b.qty + ' وحدة</span></div>' +
+        '<small>تكلفة ' + money(b.unitCost * b.qty) + ' · جودة ' + (b.quality || 0) + '/3</small>' +
+        '<div class="harvestrow">' +
+        '<button class="btn sm primary" data-a="deliverjob" data-idx="' + idx + '" data-v="' + b.id + '">نقل للمتجر · ' + money(finishedValue(b, 'store')) + '</button>' +
+        '<button class="btn sm" data-a="selljob" data-idx="' + idx + '" data-v="' + b.id + '">بيع جملة · ' + money(finishedValue(b, 'wholesale')) + '</button>' +
+        '</div></div>';
     }).join('');
-    return '<section class="card"><div class="row-between"><h2>' + def.name.ar + '</h2>' + chip('مستوى ' + f.level + ' · ' + factoryCapacity(f) + ' وحدة/يوم') + '</div>' +
-      '<p class="muted small">' + def.blurb.ar + '</p>' + recs +
-      (jobs ? '<h3>شغّال دلوقتي</h3>' + jobs : '') +
-      '<button class="btn sm" data-a="upfactory" data-idx="' + idx + '">ترقية المصنع · ' + fmt(8000 * (f.level + 1)) + '</button></section>';
+    const perUnit = selRecipe ? Math.round(ts2(selRecipe) * 100) / 100 : 0;
+    return [
+      '<section class="card">',
+      '<div class="row-between"><h2>' + def.name.ar + '</h2>' + chip('مستوى ' + f.level + '/3') + '</div>',
+      '<p class="muted small">' + def.blurb.ar + '</p>',
+      '<p class="small">طاقة الإنتاج: <b>' + factoryCapacity(f) + ' وحدة/يوم</b> · جودة <b>' + (f.quality || 0) + '/3</b></p>',
+      '<div class="workerrow"><span>عمال المصنع <b>(' + (f.workers || 0) + '/4)</b> — ' + FACTORY_WAGE + ' ج.م/يوم</span>',
+      '<span class="stepper"><button data-a="factworker" data-idx="' + idx + '" data-d="-1">−</button><button data-a="factworker" data-idx="' + idx + '" data-d="1">+</button></span></div>',
+      '<button class="btn sm" data-a="expandline" data-idx="' + idx + '">توسيع خط الإنتاج · ' + fmt(LINE_COST * (f.level + 1)) + '</button>',
+      '<button class="btn sm ' + ((f.quality || 0) >= 3 ? 'off' : '') + '" data-a="quality" data-idx="' + idx + '">تحسين الجودة · ' + fmt(QUALITY_COST) + '</button>',
+      '<h3>طلب إنتاج جديد</h3>',
+      '<div class="crops">' + recipes.map(r => '<button class="cat ' + (sel === r.id ? 'on' : '') + '" data-a="jobrecipe" data-idx="' + idx + '" data-v="' + r.id + '">' + r.name.ar + '</button>').join('') + '</div>',
+      selRecipe ? '<p class="muted small">لكل وحدة: ' + selRecipe.inputs.map(i => (Math.round(i.qty * 10) / 10) + ' ' + RAW[i.rawId].name.ar).join(' + ') + ' · تكلفة تقديرية ' + money(perUnit) + '</p>' : '',
+      '<div class="rowgap"><input type="number" min="1" class="qtyin" data-inp="jobqty" data-idx="' + idx + '" value="' + (UI.jobQty && UI.jobQty[idx] || 25) + '">',
+      '<button class="btn sm primary" data-a="startjob" data-idx="' + idx + '" data-v="' + sel + '">ابدأ الإنتاج</button></div>',
+      '<h3>الإنتاج الجاهز</h3>',
+      '<div class="row-between"><span class="muted small">بيع تلقائي بالجملة</span><button class="toggle ' + (f.autoSell ? 'on' : '') + '" data-a="autosell" data-idx="' + idx + '">' + (f.autoSell ? 'مفتوح' : 'مقفول') + '</button></div>',
+      batches || '<p class="muted small">مفيش إنتاج جاهز — ابدأ طلب إنتاج.</p>',
+      (jobs ? '<h3>طلبات قيد التنفيذ</h3>' + jobs : ''),
+      '</section>'
+    ].join('');
   }).join('');
   const buyable = FACTORIES.filter(d => !G.factories.some(f => f.type === d.id)).map(d =>
     '<div class="upg"><div><strong>' + d.name.ar + '</strong><small>' + d.blurb.ar + ' · ' + d.baseCapacity + ' وحدة/يوم</small></div>' +
@@ -2002,11 +2136,14 @@ function viewFactories() {
     '<div class="cartrow"><div><strong>' + r.name.ar + '</strong><small>' + r.price + ' ج.م · عندك ' + fmt1(G.rawStock[r.id] || 0) + '</small></div>' +
     '<div class="stepper"><button data-a="buyraw" data-v="' + r.id + '" data-q="10">+10</button><button data-a="buyraw" data-v="' + r.id + '" data-q="50">+50</button></div></div>').join('');
   return [
-    '<section class="card"><h1>المصانع</h1><p class="muted">حوّل المواد الخام لمنتجات بتتباع في متجرك — تكلفتها أقل من الجملة.</p></section>',
+    '<section class="card"><h1>المصانع</h1><p class="muted">حوّل المواد الخام لمنتجات — وانقلها لمتجرك أو بيعها بالجملة.</p></section>',
     owned,
     '<section class="card"><h2>مصانع للبيع</h2>' + (buyable || '<p class="muted">عندك كل المصانع.</p>') + '</section>',
     '<section class="card"><h2>سوق المواد الخام</h2>' + rawMarket + '</section>'
   ].join('');
+}
+function ts2(rc) {
+  return rc.inputs.reduce((a, i) => a + i.qty * ((G.rawCost && G.rawCost[i.rawId]) || (RAW[i.rawId] ? RAW[i.rawId].price : 0)), 0) + rc.laborCost;
 }
 
 /* ---------- goals ---------- */
@@ -2167,10 +2304,19 @@ function act(a, ds) {
     case 'machinery': { const r = buyMachinery(G); toast(r.ok ? 'تم شراء الآلات' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'farmworker': { const r = hireFarmWorker(G); toast(r.ok ? 'تم توظيف عامل' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'buyfactory': { const r = buyFactory(G, v); toast(r.ok ? 'تم شراء المصنع' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'factworker': { const r = setFactoryWorkers(G, +ds.idx, +ds.d); if (!r.ok) toast(r.error, 'bad'); render(); break; }
+    case 'expandline': { const r = expandLine(G, +ds.idx); toast(r.ok ? 'تم توسيع خط الإنتاج' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'quality': { const r = improveQuality(G, +ds.idx); toast(r.ok ? 'الجودة بقت ' + r.quality + '/3' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'canceljob': { const r = cancelJob(G, +ds.idx, v); toast(r.ok ? 'تم الإلغاء · رجع ' + money(r.refund) : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'autosell': { const r = toggleAutoSell(G, +ds.idx); toast(r.ok ? (r.autoSell ? 'البيع التلقائي مفتوح' : 'البيع التلقائي مقفول') : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'jobrecipe': { UI.jobRecipe = UI.jobRecipe || {}; UI.jobRecipe[+ds.idx] = v; render(); break; }
+    case 'deliverjob': { const r = deliverFinished(G, +ds.idx, v); toast(r.ok ? 'نقلت ' + r.qty + ' وحدة للمتجر' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'selljob': { const r = sellFinished(G, +ds.idx, v); toast(r.ok ? 'اتباعت بالجملة بـ ' + money(r.cash) : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'upfactory': { const r = upgradeFactory(G, +i); toast(r.ok ? 'تمت الترقية' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'startjob': {
       const inp = document.querySelector('input[data-rid="' + v + '"][data-idx="' + i + '"]');
       const qty = inp ? +inp.value : 10;
+      UI.jobQty = UI.jobQty || {}; UI.jobQty[i] = qty;
       const r = startJob(G, +i, v, qty);
       toast(r.ok ? 'بدأ الإنتاج — ' + r.days + ' يوم' : r.error, r.ok ? 'good' : 'bad'); render(); break;
     }
@@ -2212,7 +2358,7 @@ document.addEventListener('change', e => {
   else if (kind === 'cartqty') { UI.cart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); renderSheet(); }
   else if (kind === 'cartstore') { UI.cart.storeId = t.value; render(); }
 
-  else if (kind === 'jobqty') { /* read on start */ }
+  else if (kind === 'jobqty') { UI.jobQty = UI.jobQty || {}; UI.jobQty[t.dataset.idx] = Math.max(1, Math.floor(+t.value || 1)); }
 });
 document.addEventListener('input', e => {
   const t = e.target;
@@ -2290,7 +2436,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
     if (document.hidden) stopClock(); else if (G.speed > 0) startClock();
   });
   if (G.speed > 0) startClock();
-  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, openBranch, nextBranchCost, canOpenBranch, branchCount, GOVS, GOV, BRANCH_COSTS, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
+  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, GOVS, GOV, BRANCH_COSTS, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
 })();
 
 </script>
