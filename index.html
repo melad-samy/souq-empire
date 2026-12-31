@@ -221,6 +221,12 @@ input[type=number]{-moz-appearance:textfield}
 .updbar{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#fdf3e3;border:1px solid #f3ddb7;color:var(--warn);border-radius:12px;padding:8px 12px;margin:0 0 10px;font-size:12.5px;font-weight:600}
 .updbar button{background:var(--warn);color:#fff;border:0;border-radius:9px;padding:6px 12px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
 
+/* sheet header: sticky, generous tap target */
+.sheethead{display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:2;background:var(--surface);padding:2px 0 10px;margin:-2px 0 6px}
+.closebtn{border:1px solid var(--border);background:var(--surface2);color:var(--ink);border-radius:11px;padding:10px 16px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;min-height:44px;min-width:64px;flex:none}
+.closebtn:active{background:var(--primary-soft)}
+.sheetbox{padding-top:14px}
+
 </style>
 </head>
 <body>
@@ -248,7 +254,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:31 · 224e3936';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:36 · ae84386e';
 
 const CFG = {
   dayMs: 60000,
@@ -1409,7 +1415,7 @@ function cartSheet() {
   return [
     '<div class="sheet" data-a="sheetbg">',
     '<div class="sheetbox">',
-    '<div class="row-between"><h2>سلة الطلب · ' + sup.name.ar + '</h2><button class="mini" data-a="closecart">إغلاق</button></div>',
+    '<div class="sheethead"><h2>سلة الطلب · ' + sup.name.ar + '</h2><button class="closebtn" data-a="closecart" aria-label="إغلاق">إغلاق</button></div>',
     G.stores.length > 1 ? '<label class="lbl">المخزن المستلم<select data-inp="cartstore">' + G.stores.map(st => '<option value="' + st.id + '"' + (st.id === c.storeId ? ' selected' : '') + '>' + st.name + '</option>').join('') + '</select></label>' : '<p class="muted small">الاستلام في: ' + store.name + ' · مساحة فاضية ' + fmt(Math.max(0, room)) + ' وحدة</p>',
     '<div class="catrow" style="margin:8px 0 4px">',
     '<button class="cat ' + (c.cat === 'all' ? 'on' : '') + '" data-a="cartcat" data-v="all">كل الفئات</button>',
@@ -1721,6 +1727,8 @@ function act(a, ds) {
     case 'cat': UI.cat = v; [...document.querySelectorAll('[data-a="cat"]')].forEach(b => b.classList.toggle('on', b.dataset.v === v)); filterProductRows(); break;
     case 'resetprice': setPrice(G, ds.pid, PROD[ds.pid].marketPrice); { const i = document.querySelector('input[data-inp="price"][data-pid="' + ds.pid + '"]'); if (i) i.value = G.prices[ds.pid]; refreshProductRow(ds.pid); } break;
     case 'opencart': UI.cart = { supId: v, storeId: G.stores[0].id, items: {}, cat: 'all' }; render(); break;
+    case 'closecart': UI.cart = null; render(); break;
+    case 'sheetbg': if (ds.target === 'sheetbg') { UI.cart = null; render(); } break;
     case 'cartcat': UI.cart.cat = v; renderSheet(); break;
     case 'autofill': {
       const c = UI.cart, sup = SUP[c.supId], store = storeById(G, c.storeId);
