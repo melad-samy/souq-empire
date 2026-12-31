@@ -274,7 +274,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:46 · abbe2a8e';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:52 · 84e34b21';
 
 const CFG = {
   dayMs: 60000,
@@ -768,6 +768,18 @@ function advanceDay(G) {
           notify(G, 'good', 'خلص إنتاج ' + outQty + ' وحدة من ' + rc.name.ar + ' — قرر: تنقلها للمتجر ولا تبيعها بالجملة؟');
         }
       }
+    }
+    // belt and braces: anything at zero remaining is resolved in the same tick
+    for (const job of f.jobs) {
+      if (job.daysLeft > 0 || job.done) continue;
+      job.done = true;
+      const rc = RECIPE[job.recipeId];
+      if (!f.finished) f.finished = [];
+      const outQty = Math.round(job.qty * (1 + 0.08 * (f.quality || 0)));
+      const batch = { id: job.id, recipeId: job.recipeId, qty: outQty, unitCost: Math.round((job.unitCost * job.qty / Math.max(1, outQty)) * 100) / 100, quality: f.quality || 0, day: G.day };
+      G.stats.factoryUnits += outQty;
+      if (f.autoSell) G.cash += finishedValue(batch, 'wholesale');
+      else f.finished.push(batch);
     }
     f.jobs = f.jobs.filter(j => !j.done);
   }
@@ -1455,10 +1467,13 @@ function startJob(G, idx, recipeId, qty) {
   if (rc.factoryId !== f.type) return { ok: false, error: 'الوصفة دي لمصنع تاني.' };
   qty = Math.floor(qty);
   if (!(qty > 0)) return { ok: false, error: 'حدد الكمية.' };
+  if (qty > 100000) return { ok: false, error: 'أقصى كمية للطلب الواحد 100,000 وحدة.' };
   let rawCost = 0;
   for (const inp of rc.inputs) {
-    if ((G.rawStock[inp.rawId] || 0) < inp.qty * qty) {
-      return { ok: false, error: 'محتاج ' + Math.ceil(inp.qty * qty) + ' من ' + RAW[inp.rawId].name.ar + '.' };
+    const have = G.rawStock[inp.rawId] || 0;
+    const need = inp.qty * qty;
+    if (have < need) {
+      return { ok: false, error: 'الكمية دي محتاجة ' + Math.ceil(need) + ' من ' + RAW[inp.rawId].name.ar + ' وعندك ' + Math.floor(have) + ' — هات الخام أو قلل الكمية.' };
     }
   }
   for (const inp of rc.inputs) {
@@ -2094,8 +2109,8 @@ function viewFactories() {
     const selRecipe = RECIPE[sel];
     const jobs = f.jobs.map(j => {
       const rc = RECIPE[j.recipeId];
-      const produced = Math.max(0, Math.round(j.qty * (1 - j.daysLeft / Math.max(1, j.days))));
-      return '<div class="jobrow"><div><strong>' + rc.name.ar + '</strong><small>باقي: ' + fmt(produced) + ' / ' + fmt(j.qty) + ' · ' + j.daysLeft + ' يوم</small></div>' +
+      const remaining = Math.max(0, Math.round(j.qty * (j.daysLeft / Math.max(1, j.days))));
+      return '<div class="jobrow"><div><strong>' + rc.name.ar + '</strong><small>باقي: ' + fmt(remaining) + ' / ' + fmt(j.qty) + ' · ' + j.daysLeft + ' يوم</small></div>' +
         '<button class="mini bad" data-a="canceljob" data-idx="' + idx + '" data-v="' + j.id + '">إلغاء</button></div>';
     }).join('');
     const batches = (f.finished || []).map(b => {
@@ -2315,11 +2330,14 @@ function act(a, ds) {
     case 'selljob': { const r = sellFinished(G, +ds.idx, v); toast(r.ok ? 'اتباعت بالجملة بـ ' + money(r.cash) : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'upfactory': { const r = upgradeFactory(G, +i); toast(r.ok ? 'تمت الترقية' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'startjob': {
-      const inp = document.querySelector('input[data-rid="' + v + '"][data-idx="' + i + '"]');
-      const qty = inp ? +inp.value : 10;
-      UI.jobQty = UI.jobQty || {}; UI.jobQty[i] = qty;
-      const r = startJob(G, +i, v, qty);
-      toast(r.ok ? 'بدأ الإنتاج — ' + r.days + ' يوم' : r.error, r.ok ? 'good' : 'bad'); render(); break;
+      const fi = ds.idx !== null && ds.idx !== undefined ? +ds.idx : +i;
+      const inp = document.querySelector('input[data-inp="jobqty"][data-idx="' + fi + '"]');
+      const typed = inp ? Math.floor(+inp.value || 0) : ((UI.jobQty && UI.jobQty[fi]) || 0);
+      if (!(typed > 0)) { toast('اكتب كمية الإنتاج الأول.', 'bad'); break; }
+      UI.jobQty = UI.jobQty || {}; UI.jobQty[fi] = typed;
+      const r = startJob(G, fi, v, typed);
+      toast(r.ok ? 'بدأ إنتاج ' + typed + ' وحدة — ' + r.days + ' يوم' : r.error, r.ok ? 'good' : 'bad');
+      render(); break;
     }
     case 'buyraw': { const r = buyRaw(G, v, +ds.q); toast(r.ok ? 'تم الشراء' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'reload': location.replace(location.pathname + '?v=' + Date.now()); break;
