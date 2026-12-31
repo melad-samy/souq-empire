@@ -227,6 +227,13 @@ input[type=number]{-moz-appearance:textfield}
 .closebtn:active{background:var(--primary-soft)}
 .sheetbox{padding-top:14px}
 
+.govrow{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin-bottom:8px;background:var(--surface2)}
+.govhead{display:flex;align-items:center;gap:6px;justify-content:space-between}
+.govmeta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--muted);margin-top:4px}
+.govmeta b{color:var(--ink)}
+.govline{margin-top:8px;font-size:11.5px;color:var(--muted);background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:7px 9px}
+.govline b{color:var(--ink)}
+
 </style>
 </head>
 <body>
@@ -254,7 +261,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:36 · ae84386e';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:39 · 5b0a4ce4';
 
 const CFG = {
   dayMs: 60000,
@@ -304,6 +311,40 @@ const RECIPE = Object.fromEntries(RECIPES.map(r => [r.id, r]));
 const RAW = Object.fromEntries(RAWS.map(r => [r.id, r]));
 const OBJ = Object.fromEntries(OBJECTIVES.map(o => [o.id, o]));
 const CATNAME = Object.fromEntries(CATS.map(c => [c.id, c.name]));
+
+/* Governorates: each has its own rent, demand level, competition and taste. */
+const GOVS = [
+  { id: 'cairo',    name: 'القاهرة',      rent: 430, util: 125, demand: 1.38, comp: 1.14, loves: ['snacks', 'beverages', 'care'],  weak: ['produce'],  note: 'أكبر طلب وأغلى إيجار وأشرس منافسة' },
+  { id: 'giza',     name: 'الجيزة',       rent: 370, util: 105, demand: 1.26, comp: 1.09, loves: ['snacks', 'dairy'],             weak: ['frozen'],   note: 'طلب عالي وإيجار أقل من القاهرة' },
+  { id: 'alex',     name: 'الإسكندرية',   rent: 340, util: 95,  demand: 1.2,  comp: 1.05, loves: ['frozen', 'beverages'],         weak: ['dry'],      note: 'ساحل — المجمدات والمشروبات بتمشي' },
+  { id: 'dakahlia', name: 'الدقهلية',     rent: 280, util: 82,  demand: 1.1,  comp: 1.02, loves: ['dairy', 'dry'],                weak: ['frozen'],   note: 'سوق كبير ومتوازن' },
+  { id: 'qalyubia', name: 'القليوبية',    rent: 270, util: 80,  demand: 1.08, comp: 1.03, loves: ['snacks', 'dairy'],             weak: ['frozen'],   note: 'قريبة من القاهرة — طلب كويس' },
+  { id: 'gharbia',  name: 'الغربية',      rent: 265, util: 78,  demand: 1.06, comp: 1.0,  loves: ['dairy', 'produce'],            weak: ['care'],     note: 'دلتا — ألبان وخضار' },
+  { id: 'sharqia',  name: 'الشرقية',      rent: 265, util: 78,  demand: 1.05, comp: 1.0,  loves: ['produce', 'dry'],              weak: ['frozen'],   note: 'سوق زراعي كبير' },
+  { id: 'monufia',  name: 'المنوفية',     rent: 245, util: 72,  demand: 1.0,  comp: 0.97, loves: ['dairy', 'produce'],            weak: ['care'],     note: 'إيجار معقول ومنافسة متوسطة' },
+  { id: 'assiut',   name: 'أسيوط',        rent: 240, util: 70,  demand: 1.0,  comp: 1.0,  loves: ['dry', 'produce'],              weak: ['care'],     note: 'سوق البيت — متجرك الأساسي هنا' },
+  { id: 'beheira',  name: 'البحيرة',      rent: 235, util: 70,  demand: 0.98, comp: 0.96, loves: ['produce', 'dairy'],            weak: ['care'],     note: 'خضار ولبن وأسعار أرضية' },
+  { id: 'portsaid', name: 'بورسعيد',      rent: 235, util: 72,  demand: 0.96, comp: 1.03, loves: ['frozen', 'beverages'],         weak: ['produce'],  note: 'منافسة قريبة وإيجار معقول' },
+  { id: 'damietta', name: 'دمياط',        rent: 225, util: 68,  demand: 0.96, comp: 0.97, loves: ['frozen', 'dry'],               weak: ['care'],     note: 'سوق ساحلي هادي' },
+  { id: 'ismailia', name: 'الإسماعيلية',  rent: 230, util: 70,  demand: 0.95, comp: 0.98, loves: ['beverages', 'snacks'],         weak: ['bakery'],   note: 'سوق متوسط ومنافسة عادية' },
+  { id: 'redsea',   name: 'البحر الأحمر', rent: 270, util: 95,  demand: 0.95, comp: 0.9,  loves: ['beverages', 'frozen'],         weak: ['dry'],      note: 'سياحة — إيجار عالي وطلب موسمي' },
+  { id: 'suez',     name: 'السويس',       rent: 225, util: 68,  demand: 0.94, comp: 0.99, loves: ['beverages', 'snacks'],         weak: ['bakery'],   note: 'سوق صناعي متوسط' },
+  { id: 'sohag',    name: 'سوهاج',        rent: 185, util: 56,  demand: 0.92, comp: 0.94, loves: ['dry', 'produce'],              weak: ['frozen'],   note: 'أرخص فرصة للتوسّع' },
+  { id: 'kafrelsheikh', name: 'كفر الشيخ', rent: 210, util: 62, demand: 0.92, comp: 0.94, loves: ['produce', 'dairy'],            weak: ['care'],     note: 'زراعة ولبن — منافسة ضعيفة' },
+  { id: 'southsinai', name: 'جنوب سيناء', rent: 260, util: 90,  demand: 0.9,  comp: 0.95, loves: ['beverages', 'snacks'],         weak: ['dry'],      note: 'فنادق وسياحة — طلب موسمي' },
+  { id: 'minya',    name: 'المنيا',       rent: 195, util: 58,  demand: 0.9,  comp: 0.95, loves: ['produce', 'dry'],              weak: ['care'],     note: 'إيجار رخيص ومنافسة ضعيفة' },
+  { id: 'benisuef', name: 'بني سويف',     rent: 195, util: 58,  demand: 0.9,  comp: 0.95, loves: ['produce', 'dry'],              weak: ['frozen'],   note: 'سوق صغير قريب من أسيوط' },
+  { id: 'fayoum',   name: 'الفيوم',       rent: 190, util: 56,  demand: 0.88, comp: 0.94, loves: ['produce', 'dairy'],            weak: ['care'],     note: 'خضار ولبن وسوق هادي' },
+  { id: 'qena',     name: 'قنا',          rent: 180, util: 54,  demand: 0.88, comp: 0.93, loves: ['dry', 'produce'],              weak: ['frozen'],   note: 'إيجار منخفض وطلب محدود' },
+  { id: 'luxor',    name: 'الأقصر',       rent: 175, util: 52,  demand: 0.85, comp: 0.92, loves: ['beverages', 'snacks'],         weak: ['cleaning'], note: 'سياحة ومنافسة هادية' },
+  { id: 'matrouh',  name: 'مطروح',        rent: 200, util: 65,  demand: 0.85, comp: 0.88, loves: ['beverages', 'frozen'],         weak: ['dry'],      note: 'ساحل موسمي — صيف بس' },
+  { id: 'aswan',    name: 'أسوان',        rent: 165, util: 50,  demand: 0.8,  comp: 0.9,  loves: ['beverages', 'frozen'],         weak: ['bakery'],   note: 'أصغر سوق وأرخص إيجار' },
+  { id: 'northsinai', name: 'شمال سيناء', rent: 165, util: 50,  demand: 0.72, comp: 0.85, loves: ['dry', 'beverages'],            weak: ['frozen'],   note: 'أضعف طلب — مخاطرة' },
+  { id: 'newvalley', name: 'الوادي الجديد', rent: 150, util: 45, demand: 0.7, comp: 0.85, loves: ['dry', 'produce'],              weak: ['care'],     note: 'أرخص إيجار وأقل طلب' }
+];
+const GOV = Object.fromEntries(GOVS.map(g => [g.id, g]));
+const BRANCH_COSTS = [20000, 32000, 50000, 75000, 110000];
+const HOME_GOV = 'assiut';
 
 const ROLES = {
   cashier: { ar: 'كاشير', salary: 85, prod: 60 },
@@ -381,6 +422,12 @@ function newGame() {
     today: null
   };
   const main = newStore('main', 'بقالة النور', true, 1);
+  const home = GOV[HOME_GOV];
+  main.gov = HOME_GOV;
+  main.comp = 1;
+  main.loves = home.loves;
+  main.weak = home.weak;
+  main.paid = 0;
   main.staff = [
     { id: uid('emp'), name: 'أحمد', role: 'cashier', salary: 85, productivity: 60 },
     { id: uid('emp'), name: 'منى', role: 'stocker', salary: 70, productivity: 35 },
@@ -418,7 +465,13 @@ const invValue = s => Object.values(s.inv).reduce((a, lots) => a + lots.reduce((
 const rawValue = G => Object.entries(G.rawStock || {}).reduce((a, [k, v]) => a + v * ((G.rawCost || {})[k] ?? (RAW[k] ? RAW[k].price : 0)), 0);
 const payroll = s => s.staff.reduce((a, x) => a + x.salary, 0);
 const pendingUnits = G => G.orders.filter(o => !o.received).reduce((a, o) => a + o.items.reduce((b, i) => b + i.qty, 0), 0);
-const storeById = (G, id) => G.stores.find(s => s.id === id) || G.stores[0];
+function storeById(G, id) {
+  if (!id) return G.stores[0];
+  const found = G.stores.find(s => s.id === id);
+  if (found) return found;
+  if (id === 'branch') { const b = G.stores.find(s => !s.isMain); if (b) return b; } // older saves
+  return G.stores[0];
+}
 
 function eventFactors(G) {
   const out = { demand: {}, demandAll: 1, priceMult: 1, feeMult: 1, spoilMult: 1 };
@@ -467,7 +520,11 @@ function demandAt(G, store, pid, priceOverride) {
   const promo = (G.promo && G.promo.endDay >= G.day) ? CFG.promoBoost : 1;
   const loyalty = 1 + 0.08 * (G.loyalty || 0);
   const tilt = 0.9 + Math.min(clamp(store.rep, 0, 100) / 62, 1.3) * 0.1;
-  return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt);
+  const loves = store.loves || [];
+  const weak = store.weak || [];
+  const taste = loves.includes(p.category) ? 1.15 : (weak.includes(p.category) ? 0.9 : 1);
+  const comp = store.comp || 1;
+  return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt * taste / comp);
 }
 
 function bookValues(G) {
@@ -475,7 +532,7 @@ function bookValues(G) {
   assets['الكاش'] = G.cash;
   const stock = G.stores.reduce((a, s) => a + invValue(s), 0);
   assets['المخزون'] = stock;
-  const storeVals = G.stores.reduce((a, s) => a + (s.isMain ? (15000 + (G.stage >= 2 ? 10000 : 0) + 0.5 * upgSpend(s)) : CFG.branchCost * 0.5), 0);
+  const storeVals = G.stores.reduce((a, s) => a + (s.isMain ? (15000 + (G.stage >= 2 ? 10000 : 0) + 0.5 * upgSpend(s)) : (s.paid || CFG.branchCost) * 0.5), 0);
   assets['المتاجر'] = storeVals;
   if (G.farm) assets['المزرعة'] = CFG.farmCost * 0.5 + (G.farm.irrigation + G.farm.machinery) * 3000 + G.farm.plots.length * 2000 + rawValue(G);
   if (G.factories.length) assets['المصانع'] = G.factories.reduce((a, f) => a + (FACT[f.type] ? FACT[f.type].cost * 0.5 : 10000) + f.level * 4000, 0);
@@ -982,18 +1039,36 @@ function buyLoyalty(G) {
   save(G);
   return { ok: true };
 }
-function openBranch(G) {
-  if (G.stores.length > 1) return { ok: false, error: 'الفرع مفتوح بالفعل.' };
-  if (G.stage < 2) return { ok: false, error: 'الفرع بيتفتح في المرحلة الثانية.' };
-  if (G.cash < CFG.branchCost) return { ok: false, error: 'محتاج ' + money(CFG.branchCost) + '.' };
-  G.cash -= CFG.branchCost;
-  const b = newStore('branch', 'فرع التوسّع', false, CFG.branchDemand);
+function branchCount(G) { return G.stores.filter(s => !s.isMain).length; }
+function nextBranchCost(G) {
+  const n = branchCount(G);
+  return BRANCH_COSTS[Math.min(n, BRANCH_COSTS.length - 1)];
+}
+function canOpenBranch(G) { return G.stage >= 2 && branchCount(G) < BRANCH_COSTS.length; }
+function branchCostAt(n) { return BRANCH_COSTS[Math.min(n, BRANCH_COSTS.length - 1)]; }
+function openBranch(G, govId) {
+  const gov = GOV[govId || HOME_GOV];
+  if (!gov) return { ok: false, error: 'المحافظة مش موجودة.' };
+  if (G.stage < 2) return { ok: false, error: 'الفروع بتتفتح في المرحلة الثانية.' };
+  if (branchCount(G) >= BRANCH_COSTS.length) return { ok: false, error: 'وصلت لأقصى عدد فروع (' + BRANCH_COSTS.length + ').' };
+  const cost = nextBranchCost(G);
+  if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
+  G.cash -= cost;
+  const n = branchCount(G) + 1;
+  const b = newStore('branch' + n, 'فرع ' + gov.name, false, CFG.branchDemand * gov.demand);
+  b.gov = gov.id;
+  b.rent = gov.rent;
+  b.util = gov.util;
+  b.comp = gov.comp;
+  b.loves = gov.loves;
+  b.weak = gov.weak;
+  b.paid = cost;
   b.rep = 55;
   G.stores.push(b);
-  notify(G, 'good', 'الفرع الثاني اتفتح — سعة ' + CFG.branchCapBase + ' وحدة وطلب 90% من المتجر الأساسي. شوف كارت الفرع في تاب المتاجر.');
+  notify(G, 'good', 'الفرع ' + n + ' اتفتح في ' + gov.name + ' — سعة ' + CFG.branchCapBase + ' وحدة، إيجار وفواتير ' + money(gov.rent + gov.util) + '/اليوم. كارت الفرع في تاب المتاجر.');
   checkObjectives(G);
   save(G);
-  return { ok: true };
+  return { ok: true, cost, name: b.name };
 }
 
 /* farm */
@@ -1180,7 +1255,7 @@ const TABS = [
 ];
 
 let G = load() || newGame();
-const UI = { tab: G.settings.lastTab || 'home', cart: null, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
+const UI = { tab: G.settings.lastTab || 'home', cart: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
 
 /* ---------- tiny bits ---------- */
 const el = id => document.getElementById(id);
@@ -1361,6 +1436,36 @@ function filterProductRows() {
   if (empty) empty.style.display = shown ? 'none' : '';
 }
 
+/* ---------- governorate picker ---------- */
+function govDemandIndex(g) { return g.demand; }
+function govCompLabel(c) { return c >= 1.08 ? 'منافسة قوية' : c >= 0.98 ? 'منافسة متوسطة' : 'منافسة هادية'; }
+function govPicker() {
+  const cost = nextBranchCost(G);
+  const list = GOVS.slice().sort((a, b) => b.demand - a.demand);
+  const rows = list.map(g => {
+    const home = g.id === HOME_GOV;
+    return '<div class="govrow">' +
+      '<div class="govhead"><strong>' + g.name + '</strong>' + (home ? chip('سوق البيت', 'gold') : '') + '</div>' +
+      '<p class="muted small">' + g.note + '</p>' +
+      '<div class="govmeta">' +
+      '<span>طلب <b>×' + g.demand.toFixed(2) + '</b></span>' +
+      '<span>إيجار+فواتير <b>' + fmt(g.rent + g.util) + '</b>/اليوم</span>' +
+      '<span><b>' + govCompLabel(g.comp) + '</b> ×' + g.comp.toFixed(2) + '</span>' +
+      '</div>' +
+      '<div class="govmeta"><span>بيبيع أكتر: <b>' + g.loves.map(k => CATNAME[k]).join('، ') + '</b></span></div>' +
+      '<button class="btn sm" data-a="openbranch" data-v="' + g.id + '">افتح هنا · ' + fmt(cost) + '</button>' +
+      '</div>';
+  }).join('');
+  return [
+    '<div class="sheet" data-a="sheetbg">',
+    '<div class="sheetbox">',
+    '<div class="sheethead"><h2>افتح فرع — اختار المحافظة</h2><button class="closebtn" data-a="closepick">إغلاق</button></div>',
+    '<p class="muted small">التكلفة ' + money(cost) + ' · سعة ' + CFG.branchCapBase + ' وحدة · الطلب في الفرع 90% من طلب متجرك الأساسي مضروب في طلب المحافظة. المنافسة بتقلل الطلب الفعلي.</p>',
+    '<div class="cartlist">' + rows + '</div>',
+    '</div></div>'
+  ].join('');
+}
+
 /* ---------- suppliers ---------- */
 function viewSuppliers() {
   const cards = SUPPLIERS.map(s => {
@@ -1490,6 +1595,11 @@ function viewStore() {
       stat('إيجار + فواتير', money(store.rent + store.util) + '/اليوم'),
       stat('صافي أمس', money(store.lastNet), store.lastNet >= 0 ? 'good' : 'bad'),
       '</div>',
+      (store.gov ? '<div class="govline">' + (function () {
+        const g = GOV[store.gov];
+        if (!g) return '';
+        return '<b>' + g.name + '</b> · طلب ×' + g.demand.toFixed(2) + ' · ' + govCompLabel(g.comp) + ' ×' + g.comp.toFixed(2) + ' · بيبيع أكتر: ' + g.loves.map(k => CATNAME[k]).join('، ');
+      })() + '</div>' : ''),
       '<div class="autofillrow ' + (autoFillOn(G, store) ? 'on' : '') + '">' +
       (autoFillOn(G, store)
         ? '<span>التعبئة التلقائية: <b>شغّالة</b> · ' + (autoFillSource(G, store) === 'manager' ? 'مدير الفرع بيملا الرفوف لوحده' : 'مفعّلة يدوي من تاب التوسّع') + '</span>'
@@ -1584,13 +1694,17 @@ function viewExpansion() {
     '<button class="btn sm" data-a="promo">عرض ترويجي · ' + fmt(CFG.promoCost) + ' (+30% طلب 5 أيام)</button>',
     '<button class="btn sm" data-a="loyalty">برنامج ولاء · ' + fmt(CFG.loyaltyCost) + ' (+8% دائم)</button>',
     '</div></section>',
-    '<section class="card"><h2>الفرع الثاني</h2>',
-    branch ? '<p class="good">الفرع مفتوح: ' + branch.name + ' — طلب 90% من الأساسي، سعة ' + CFG.branchCapBase + ' وحدة، إيجار + فواتير ' + money(CFG.branchRent + CFG.branchUtil) + '/اليوم. كارت الفرع في تاب «المتاجر».</p>'
-      : [
-        '<p class="muted small">فرع بـ ' + money(CFG.branchCost) + ' · سعة ' + CFG.branchCapBase + ' وحدة · طلب 90% من المتجر الأساسي · إيجار وفواتير ' + money(CFG.branchRent + CFG.branchUtil) + '/اليوم.</p>',
-        '<p class="muted small">الحساب: بضاعة الفرع بتتكلف زي الأساسي، وطلب 90% على سعة 120 وحدة يعني صافي موجب من أول أسبوع. الاسترداد المتوقع 20–30 يوم.</p>',
-        '<button class="btn primary" data-a="branch">افتح الفرع الثاني · ' + fmt(CFG.branchCost) + '</button>'
-      ].join(''),
+    '<section class="card"><h2>الفروع</h2>',
+    G.stores.filter(st => !st.isMain).length
+      ? G.stores.filter(st => !st.isMain).map(st => {
+          const g = GOV[st.gov];
+          return '<div class="warnrow"><strong>' + st.name + '</strong><span>' + (g ? g.name : '—') + ' · صافي أمس ' + fmt(st.lastNet) + ' · إيجار ' + money(st.rent + st.util) + '</span></div>';
+        }).join('')
+      : '<p class="muted small">مفيش فروع لسه. أول فرع بـ ' + money(branchCostAt(0)) + '، وكل فرع جديد أغلى من اللي قبله.</p>',
+    canOpenBranch(G)
+      ? '<button class="btn primary" data-a="pickgov">افتح فرع جديد · ' + money(nextBranchCost(G)) + '</button>' +
+        '<p class="muted small">' + (BRANCH_COSTS.length - branchCount(G)) + ' فرع كمان متاحين · الأسعار: ' + BRANCH_COSTS.map(c => fmt(c)).join(' ← ') + '</p>'
+      : (G.stage < 2 ? '<p class="muted small">الفروع بتتفتح في المرحلة الثانية.</p>' : '<p class="muted small">وصلت لأقصى عدد فروع (' + BRANCH_COSTS.length + ').</p>'),
     '</section>',
     '<section class="card"><h2>التعبئة التلقائية للمتجر الأساسي</h2>',
     '<p class="muted small">' + (autoOpen ? 'شغّالة — بتملا الناقص من أرخص مورد كل يوم. أي متجر فيه مدير فرع بيملا رفوفه لوحده من غير المفتاح ده.' : 'بتتفتح بعد هدف «أول يوم مربح». أي متجر فيه مدير فرع بيملا رفوفه لوحده على طول.') + '</p>',
@@ -1705,7 +1819,7 @@ function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
 function renderSheet() {
-  el('sheetwrap').innerHTML = UI.cart ? cartSheet() : '';
+  el('sheetwrap').innerHTML = UI.cart ? cartSheet() : (UI.pickGov ? govPicker() : '');
 }
 function render() {
   renderHeader();
@@ -1728,7 +1842,15 @@ function act(a, ds) {
     case 'resetprice': setPrice(G, ds.pid, PROD[ds.pid].marketPrice); { const i = document.querySelector('input[data-inp="price"][data-pid="' + ds.pid + '"]'); if (i) i.value = G.prices[ds.pid]; refreshProductRow(ds.pid); } break;
     case 'opencart': UI.cart = { supId: v, storeId: G.stores[0].id, items: {}, cat: 'all' }; render(); break;
     case 'closecart': UI.cart = null; render(); break;
-    case 'sheetbg': if (ds.target === 'sheetbg') { UI.cart = null; render(); } break;
+    case 'pickgov': UI.pickGov = true; UI.cart = null; render(); break;
+    case 'closepick': UI.pickGov = false; render(); break;
+    case 'openbranch': {
+      const res = openBranch(G, v);
+      if (res.ok) { UI.pickGov = false; toast(res.name + ' اتفتح · ' + money(res.cost), 'good'); }
+      else toast(res.error, 'bad');
+      render(); break;
+    }
+    case 'sheetbg': if (ds.target === 'sheetbg') { UI.cart = null; UI.pickGov = false; render(); } break;
     case 'cartcat': UI.cart.cat = v; renderSheet(); break;
     case 'autofill': {
       const c = UI.cart, sup = SUP[c.supId], store = storeById(G, c.storeId);
@@ -1902,7 +2024,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
     if (document.hidden) stopClock(); else if (G.speed > 0) startClock();
   });
   if (G.speed > 0) startClock();
-  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, openBranch, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
+  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, openBranch, nextBranchCost, canOpenBranch, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, openBranch, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
 })();
 
 </script>
