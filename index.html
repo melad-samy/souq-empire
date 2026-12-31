@@ -199,7 +199,7 @@ input[type=number]{-moz-appearance:textfield}
 #sheetwrap,#modalwrap{position:fixed;inset:0;z-index:50;pointer-events:none}
 #sheetwrap>*,#modalwrap>*{pointer-events:auto}
 .sheet{position:fixed;inset:0;background:rgba(20,30,24,.45);display:flex;align-items:flex-end;justify-content:center}
-.sheetbox{background:var(--surface);width:100%;max-width:440px;max-height:88vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px}
+.sheetbox{background:var(--surface);width:100%;max-width:440px;max-height:88vh;display:flex;flex-direction:column;border-radius:20px 20px 0 0;padding:16px;overflow:hidden}
 #modalwrap{display:grid;place-items:center;background:rgba(20,30,24,.45)}
 #modalwrap:empty{display:none;background:none}
 #modalwrap .sheetbox{border-radius:18px;margin:0 12px;max-width:400px}
@@ -247,6 +247,17 @@ input[type=number]{-moz-appearance:textfield}
 .jobrow{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px;margin-bottom:6px;background:var(--surface2)}
 .jobrow small{display:block;color:var(--muted);font-size:11px}
 
+.renamebox{display:flex;gap:6px;align-items:center;margin-bottom:4px}
+.renamebox input{width:150px;padding:6px 8px;font-size:13px}
+
+/* the sheet body scrolls; the header and the confirm footer stay put */
+.sheetbody{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;margin:6px -4px;padding:0 4px}
+.sheetfoot{flex:0 0 auto;border-top:1px solid var(--border);padding-top:8px;background:var(--surface)}
+.sheetbody .cartlist{max-height:none;overflow:visible;margin:0}
+
+.tierbox{margin-top:8px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+.tierbox b{color:var(--ink)}
+
 </style>
 </head>
 <body>
@@ -274,7 +285,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:54 · 845129c6';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:09 · 399726f5';
 
 const CFG = {
   dayMs: 60000,
@@ -380,6 +391,45 @@ const APPL = [
 const APP = Object.fromEntries(APPL.map(a => [a.id, a]));
 const APPL_SUP = { name: 'معرض الأجهزة والمنزل', minOrder: 3000, leadDays: 2, fee: 150, reliability: 0.9 };
 
+/* branch tiers: بقالة → هايبر → متجر متعدد */
+const TIERS = [
+  { id: 'grocery', name: 'بقالة', capMult: 1, traffic: 1, dept: false,
+    cats: ['dry', 'beverages', 'snacks', 'dairy'],
+    note: 'بقالة: بقالة جافة ومشروبات وسناكس وألبان' },
+  { id: 'hyper', name: 'هايبر', capMult: 2.2, traffic: 1.35, dept: true,
+    cats: ['dry', 'beverages', 'snacks', 'dairy', 'produce', 'bakery', 'frozen', 'cleaning'],
+    note: 'هايبر: كل البقالة + قسم الأجهزة والأدوات المنزلية' },
+  { id: 'multi', name: 'متجر متعدد', capMult: 3.6, traffic: 1.7, dept: true, cats: null,
+    note: 'متجر متعدد: كل الأقسام بما فيها الأجهزة والأدوات' }
+];
+const TIER = Object.fromEntries(TIERS.map(t => [t.id, t]));
+const TIER_NEXT = { grocery: 'hyper', hyper: 'multi', multi: null };
+const TIER_COST = { hyper: 30000, multi: 90000 };
+const TIER_DAYS = { hyper: 1, multi: 2 };
+function tierOf(store) { return TIER[store.tier || (store.isMain ? 'multi' : 'grocery')] || TIER.grocery; }
+function tierCost(G, store) {
+  const next = TIER_NEXT[store.tier || 'grocery'];
+  if (!next) return 0;
+  return Math.round(TIER_COST[next] * (1 + 0.2 * branchCount(G)) / 500) * 500;
+}
+function tierAllows(store, category) {
+  const t = tierOf(store);
+  return !t.cats || t.cats.includes(category);
+}
+function startTierUpgrade(G, storeId) {
+  const store = storeById(G, storeId);
+  const next = TIER_NEXT[store.tier || 'grocery'];
+  if (!next) return { ok: false, error: 'المتجر في أعلى تصنيف.' };
+  if (store.upgrading) return { ok: false, error: 'في ترقية شغّالة بالفعل.' };
+  const cost = tierCost(G, store);
+  if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
+  G.cash -= cost;
+  store.upgrading = { to: next, daysLeft: TIER_DAYS[next] };
+  notify(G, 'info', 'بدأت ترقية ' + store.name + ' لـ' + TIER[next].name + ' — ' + TIER_DAYS[next] + ' يوم.');
+  save(G);
+  return { ok: true, cost, days: TIER_DAYS[next], to: next };
+}
+
 const ROLES = {
   cashier: { ar: 'كاشير', salary: 85, prod: 60 },
   stocker: { ar: 'عامل مخزن', salary: 70, prod: 35 },
@@ -460,6 +510,7 @@ function newGame() {
   const main = newStore('main', 'بقالة النور', true, 1);
   const home = GOV[HOME_GOV];
   main.gov = HOME_GOV;
+  main.tier = 'multi';
   main.comp = 1;
   main.loves = home.loves;
   main.weak = home.weak;
@@ -481,7 +532,7 @@ function newGame() {
 }
 
 /* ---------- derived ---------- */
-const storeCap = s => s.capBase + (s.upgrades.shelves || 0) * CFG.shelvesGain + (s.upgrades.aisles || 0) * CFG.aislesGain;
+const storeCap = s => Math.round((s.capBase + (s.upgrades.shelves || 0) * CFG.shelvesGain + (s.upgrades.aisles || 0) * CFG.aislesGain) * (s.isMain ? 1 : tierOf(s).capMult));
 
 function serviceCap(s) {
   const prod = s.staff.filter(x => x.role !== 'manager').reduce((a, x) => a + x.productivity, 0);
@@ -501,7 +552,7 @@ const deptSpace = s => Object.entries(s.dept || {}).reduce((a, [pid, lots]) => a
 const deptUnits = s => Object.entries(s.dept || {}).reduce((a, [, lots]) => a + lots.reduce((b, l) => b + l.qty, 0), 0);
 const deptValue = s => Object.entries(s.dept || {}).reduce((a, [, lots]) => a + lots.reduce((b, l) => b + l.qty * l.unitCost, 0), 0);
 const deptQty = (s, pid) => ((s.dept || {})[pid] || []).reduce((a, l) => a + l.qty, 0);
-const deptOpen = (G, s) => G.stage >= 2;
+const deptOpen = (G, s) => G.stage >= 2 && tierOf(s).dept;
 function deptDailyCap(s) {
   return Math.max(1, Math.round(2 + (s.upgrades.aisles || 0) * 1.2 + ((s.demandMult || 1) - 0.9) * 6));
 }
@@ -622,7 +673,8 @@ function demandAt(G, store, pid, priceOverride) {
   const weak = store.weak || [];
   const taste = loves.includes(p.category) ? 1.15 : (weak.includes(p.category) ? 0.9 : 1);
   const comp = store.comp || 1;
-  return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt * taste / comp);
+  const traffic = store.isMain ? 1 : tierOf(store).traffic;
+  return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt * taste / comp * traffic);
 }
 
 function bookValues(G) {
@@ -871,6 +923,18 @@ function advanceDay(G) {
     rep.byStore[store.id] = Math.round(line.net);
   }
 
+  // tier upgrades under construction
+  for (const store of G.stores) {
+    if (!store.upgrading) continue;
+    store.upgrading.daysLeft -= 1;
+    if (store.upgrading.daysLeft <= 0) {
+      store.tier = store.upgrading.to;
+      const t = TIER[store.tier];
+      store.upgrading = null;
+      notify(G, 'good', store.name + ' بقى ' + t.name + ' — ' + t.note + '.');
+    }
+  }
+
   // factory wages
   const factoryWages = G.factories.reduce((a, f) => a + (f.workers || 0) * FACTORY_WAGE, 0);
   if (factoryWages) { G.cash -= factoryWages; rep.other += factoryWages; }
@@ -1056,6 +1120,9 @@ function placeOrder(G, supId, items, storeId, silent) {
   for (const it of clean) {
     const p = PROD[it.productId];
     if (!p || !supplierHas(sup, p.category)) return { ok: false, error: 'المورد مش بيوفر ' + (p ? p.name : 'المنتج') + '.' };
+    if (!tierAllows(storeById(G, storeId), p.category)) {
+      return { ok: false, error: storeById(G, storeId).name + ' ' + tierOf(storeById(G, storeId)).name + ' ومش بياخد ' + CATNAME[p.category] + ' — رقّي الفرع الأول.' };
+    }
     const c = unitCostFor(G, supId, it.productId);
     sub += c * it.qty; units += it.qty;
     rows.push({ productId: it.productId, qty: it.qty, unitCost: c });
@@ -1195,22 +1262,32 @@ function buyLoyalty(G) {
   return { ok: true };
 }
 function branchCount(G) { return G.stores.filter(s => !s.isMain).length; }
-function nextBranchCost(G) {
-  const n = branchCount(G);
-  return BRANCH_COSTS[Math.min(n, BRANCH_COSTS.length - 1)];
+/* no cap: the only limit is the price, which grows 60% with every branch */
+function branchCostAt(n) { return Math.round(20000 * Math.pow(1.6, n) / 1000) * 1000; }
+function nextBranchCost(G) { return branchCostAt(branchCount(G)); }
+function canOpenBranch(G) { return G.stage >= 2; }
+function uniqueBranchName(G, gov) {
+  const same = G.stores.filter(s => !s.isMain && s.gov === gov.id).length;
+  return 'فرع ' + gov.name + (same ? ' ' + (same + 1) : '');
 }
-function canOpenBranch(G) { return G.stage >= 2 && branchCount(G) < BRANCH_COSTS.length; }
-function branchCostAt(n) { return BRANCH_COSTS[Math.min(n, BRANCH_COSTS.length - 1)]; }
+function renameStore(G, storeId, name) {
+  const store = storeById(G, storeId);
+  const clean = (name || '').trim().slice(0, 28);
+  if (!store || !clean) return { ok: false, error: 'اكتب اسم.' };
+  if (G.stores.some(x => x.id !== store.id && x.name === clean)) return { ok: false, error: 'في متجر بنفس الاسم.' };
+  store.name = clean;
+  save(G);
+  return { ok: true, name: clean };
+}
 function openBranch(G, govId) {
   const gov = GOV[govId || HOME_GOV];
   if (!gov) return { ok: false, error: 'المحافظة مش موجودة.' };
   if (G.stage < 2) return { ok: false, error: 'الفروع بتتفتح في المرحلة الثانية.' };
-  if (branchCount(G) >= BRANCH_COSTS.length) return { ok: false, error: 'وصلت لأقصى عدد فروع (' + BRANCH_COSTS.length + ').' };
   const cost = nextBranchCost(G);
   if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
   G.cash -= cost;
   const n = branchCount(G) + 1;
-  const b = newStore('branch' + n, 'فرع ' + gov.name, false, CFG.branchDemand * gov.demand);
+  const b = newStore('branch' + n, uniqueBranchName(G, gov), false, CFG.branchDemand * gov.demand);
   b.gov = gov.id;
   b.rent = gov.rent;
   b.util = gov.util;
@@ -1219,6 +1296,7 @@ function openBranch(G, govId) {
   b.weak = gov.weak;
   b.paid = cost;
   b.rep = 55;
+  b.tier = 'grocery';
   G.stores.push(b);
   notify(G, 'good', 'الفرع ' + n + ' اتفتح في ' + gov.name + ' — سعة ' + CFG.branchCapBase + ' وحدة، إيجار وفواتير ' + money(gov.rent + gov.util) + '/اليوم. كارت الفرع في تاب المتاجر.');
   checkObjectives(G);
@@ -1543,7 +1621,7 @@ const TABS = [
 ];
 
 let G = load() || newGame();
-const UI = { tab: G.settings.lastTab || 'home', cart: null, deptCart: null, farmCrop: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
+const UI = { tab: G.settings.lastTab || 'home', cart: null, deptCart: null, farmCrop: null, renaming: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
 
 /* ---------- tiny bits ---------- */
 const el = id => document.getElementById(id);
@@ -1724,6 +1802,39 @@ function filterProductRows() {
   if (empty) empty.style.display = shown ? 'none' : '';
 }
 
+function refreshCartTotals() {
+  const c = UI.cart; if (!c) return;
+  const sup = SUP[c.supId], store = storeById(G, c.storeId);
+  let sub = 0, units = 0;
+  for (const [pid, q] of Object.entries(c.items)) {
+    if (!(q > 0)) { const lt = document.querySelector('.line-total[data-pid="' + pid + '"]'); if (lt) lt.textContent = '0'; continue; }
+    const line = q * unitCostFor(G, sup.id, pid);
+    sub += line; units += q;
+    const lt = document.querySelector('.line-total[data-pid="' + pid + '"]');
+    if (lt) lt.textContent = fmt(line);
+  }
+  const disc = sub >= sup.bulkAt ? sub * sup.bulkDiscount : 0;
+  const fee = supplierFee(G, sup.id);
+  const room = Math.max(0, storeCap(store) - invTotal(store) - pendingUnitsFor(G, store.id));
+  const set = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
+  set('cart-sub', fmt(sub)); set('cart-disc', fmt(disc)); set('cart-fee', fmt(fee)); set('cart-total', fmt(sub - disc + fee));
+  set('cart-units', units + ' وحدة · الحد الأدنى ' + money(sup.minOrder) + ' · المساحة الفاضية ' + fmt(room) + ' وحدة');
+}
+function refreshDeptTotals() {
+  const c = UI.deptCart; if (!c) return;
+  const store = storeById(G, c.storeId);
+  let sub = 0, space = 0;
+  for (const [pid, q] of Object.entries(c.items)) {
+    const a = APP[pid]; if (!a) continue;
+    const line = q * a.cost;
+    sub += line; space += q * a.space;
+    const lt = document.querySelector('.line-total[data-pid="' + pid + '"]');
+    if (lt) lt.textContent = fmt(line);
+  }
+  const set = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
+  set('dept-sub', fmt(sub)); set('dept-space', fmt(space) + ' وحدة'); set('dept-total', fmt(sub + APPL_SUP.fee));
+}
+
 /* ---------- appliances & housewares department ---------- */
 function deptSheet() {
   const store = storeById(G, UI.deptCart.storeId);
@@ -1734,7 +1845,8 @@ function deptSheet() {
   const room = deptCap(store) - deptSpace(store);
   const rows = APPL.map(a => {
     const q = c.items[a.id] || 0;
-    return '<div class="cartrow"><div><strong>' + a.name + '</strong><small>' + money(a.cost) + ' · بيع ' + money(a.price) + ' · مساحة ' + a.space + ' · عندك ' + fmt(deptQty(store, a.id)) + '</small></div>' +
+    return '<div class="cartrow"><div><strong>' + a.name + '</strong><small>' + money(a.cost) + ' · بيع ' + money(a.price) + ' · مساحة ' + a.space + ' · عندك ' + fmt(deptQty(store, a.id)) +
+      ' · <span class="line-total" data-pid="' + a.id + '">' + fmt(q * a.cost) + '</span> ج.م</small></div>' +
       '<div class="stepper"><button data-a="deptq" data-v="' + a.id + '" data-d="-1">−</button><input type="number" min="0" data-inp="deptqty" data-pid="' + a.id + '" value="' + q + '"><button data-a="deptq" data-v="' + a.id + '" data-d="1">+</button></div></div>';
   }).join('');
   return [
@@ -1742,12 +1854,13 @@ function deptSheet() {
     '<div class="sheetbox">',
     '<div class="sheethead"><h2>بضاعة القسم · ' + store.name + '</h2><button class="closebtn" data-a="closedept">إغلاق</button></div>',
     '<p class="muted small">' + APPL_SUP.name + ' · توصيل ' + APPL_SUP.leadDays + ' يوم · رسوم ' + money(APPL_SUP.fee) + ' · حد أدنى ' + money(APPL_SUP.minOrder) + ' · مساحة فاضية ' + fmt(Math.max(0, room)) + ' وحدة</p>',
-    '<div class="cartlist">' + rows + '</div>',
-    '<div class="plrow"><span>الإجمالي قبل الرسوم</span><b>' + fmt(sub) + '</b></div>',
-    '<div class="plrow"><span>مساحة الطلب</span><b>' + fmt(space) + ' وحدة</b></div>',
-    '<div class="plrow strong"><span>الإجمالي</span><b>' + fmt(total) + '</b></div>',
+    '<div class="sheetbody">' + rows + '</div>',
+    '<div class="sheetfoot">',
+    '<div class="plrow"><span>الإجمالي قبل الرسوم</span><b id="dept-sub">' + fmt(sub) + '</b></div>',
+    '<div class="plrow"><span>مساحة الطلب</span><b id="dept-space">' + fmt(space) + ' وحدة</b></div>',
+    '<div class="plrow strong"><span>الإجمالي</span><b id="dept-total">' + fmt(total) + '</b></div>',
     space > room ? '<p class="bad small">مساحة القسم مش كفاية — قلل الكمية أو وسّع المتجر.</p>' : '',
-    '<button class="btn primary" data-a="deptconfirm">تأكيد طلب القسم</button>',
+    '<button class="btn primary" data-a="deptconfirm">تأكيد طلب القسم</button></div>',
     '</div></div>'
   ].join('');
 }
@@ -1777,7 +1890,7 @@ function govPicker() {
     '<div class="sheetbox">',
     '<div class="sheethead"><h2>افتح فرع — اختار المحافظة</h2><button class="closebtn" data-a="closepick">إغلاق</button></div>',
     '<p class="muted small">التكلفة ' + money(cost) + ' · سعة ' + CFG.branchCapBase + ' وحدة · الطلب في الفرع 90% من طلب متجرك الأساسي مضروب في طلب المحافظة. المنافسة بتقلل الطلب الفعلي.</p>',
-    '<div class="cartlist">' + rows + '</div>',
+    '<div class="sheetbody">' + rows + '</div>',
     '</div></div>'
   ].join('');
 }
@@ -1819,7 +1932,8 @@ function cartSheet() {
   const sup = SUP[c.supId];
   const store = storeById(G, c.storeId);
   const cats = [...new Set(PRODUCTS.filter(p => supplierHas(sup, p.category)).map(p => p.category))];
-  const list = PRODUCTS.filter(p => supplierHas(sup, p.category) && (c.cat === 'all' || p.category === c.cat));
+  const list = PRODUCTS.filter(p => supplierHas(sup, p.category) && tierAllows(store, p.category) && (c.cat === 'all' || p.category === c.cat));
+  const blocked = PRODUCTS.filter(p => supplierHas(sup, p.category) && !tierAllows(store, p.category)).length;
   let sub = 0, units = 0;
   for (const [pid, q] of Object.entries(c.items)) { if (q > 0) { sub += unitCostFor(G, sup.id, pid) * q; units += q; } }
   const disc = sub >= sup.bulkAt ? sub * sup.bulkDiscount : 0;
@@ -1830,7 +1944,8 @@ function cartSheet() {
     const q = c.items[p.id] || 0;
     const short = shortFor(G, store, p.id);
     return '<div class="cartrow"><div><strong>' + p.name + '</strong><small>' + fmt(unitCostFor(G, sup.id, p.id)) + ' ج.م · متاح ' + fmt(invUnits(store, p.id)) +
-      (short > 0 ? ' · <b class="warn">ناقص ' + fmt(short) + '</b>' : ' · <b class="good">مغطى</b>') + '</small></div>' +
+      (short > 0 ? ' · <b class="warn">ناقص ' + fmt(short) + '</b>' : ' · <b class="good">مغطى</b>') +
+      ' · <span class="line-total" data-pid="' + p.id + '">' + fmt(q * unitCostFor(G, sup.id, p.id)) + '</span> ج.م</small></div>' +
       '<div class="stepper"><button data-a="cartq" data-v="' + p.id + '" data-d="-1">−</button><input type="number" min="0" data-inp="cartqty" data-pid="' + p.id + '" value="' + q + '"><button data-a="cartq" data-v="' + p.id + '" data-d="1">+</button></div></div>';
   }).join('');
   return [
@@ -1843,16 +1958,17 @@ function cartSheet() {
     cats.map(k => '<button class="cat ' + (c.cat === k ? 'on' : '') + '" data-a="cartcat" data-v="' + k + '">' + CATNAME[k] + '</button>').join(''),
     '</div>',
     '<button class="btn" data-a="autofill">تعبئة تلقائية · كمّل الناقص في ' + (c.cat === 'all' ? 'كل الفئات' : CATNAME[c.cat]) + '</button>',
-    '<div class="cartlist">' + (rows || '<p class="muted">مفيش منتجات في الفئة دي عند المورد.</p>') + '</div>',
-    '<div class="cartsum">',
-    '<div class="plrow"><span>الإجمالي قبل الخصم</span><b>' + fmt(sub) + '</b></div>',
-    '<div class="plrow"><span>الخصم</span><b>' + fmt(disc) + '</b></div>',
-    '<div class="plrow"><span>التوصيل</span><b>' + fmt(fee) + '</b></div>',
-    '<div class="plrow strong"><span>الإجمالي</span><b>' + fmt(total) + '</b></div>',
-    '<p class="muted small">' + units + ' وحدة · الحد الأدنى ' + money(sup.minOrder) + ' · المساحة الفاضية ' + fmt(Math.max(0, room)) + ' وحدة</p>',
+    '<div class="sheetbody">' + (rows || '<p class="muted">مفيش منتجات في الفئة دي عند المورد.</p>') + '</div>',
+    '<div class="sheetfoot"><div class="cartsum">',
+    '<div class="plrow"><span>الإجمالي قبل الخصم</span><b id="cart-sub">' + fmt(sub) + '</b></div>',
+    '<div class="plrow"><span>الخصم</span><b id="cart-disc">' + fmt(disc) + '</b></div>',
+    '<div class="plrow"><span>التوصيل</span><b id="cart-fee">' + fmt(fee) + '</b></div>',
+    '<div class="plrow strong"><span>الإجمالي</span><b id="cart-total">' + fmt(total) + '</b></div>',
+    '<p class="muted small" id="cart-units">' + units + ' وحدة · الحد الأدنى ' + money(sup.minOrder) + ' · المساحة الفاضية ' + fmt(Math.max(0, room)) + ' وحدة</p>',
+    blocked ? '<p class="muted small">' + store.name + ' ' + tierOf(store).name + ' — ' + blocked + ' صنف مش متاح للتصنيف ده، رقّي الفرع عشان تفتحهم.</p>' : '',
     units > room ? '<p class="bad small">الطلب أكبر من مساحة المخزن — قلل الكميات أو وسّع الرفوف.</p>' : '',
     '</div>',
-    '<button class="btn primary" data-a="placeorder">تأكيد الطلب</button>',
+    '<button class="btn primary" data-a="placeorder">تأكيد الطلب</button></div>',
     '</div></div>'
   ].join('');
 }
@@ -1901,7 +2017,10 @@ function viewStore() {
     const full = store.staff.length >= mx;
     return [
       '<section class="card storecard ' + (store.open ? '' : 'closed') + '">',
-      '<div class="row-between"><div><h2>' + store.name + '</h2><small class="muted">' + (store.isMain ? 'المتجر الأساسي' : 'فرع') + ' · ' + (G.stage >= 2 ? 'سوبرماركت' : 'بقالة') + '</small></div>',
+      '<div class="row-between"><div>' + (UI.renaming === store.id
+        ? '<div class="renamebox"><input type="text" data-inp="rename" data-store="' + store.id + '" value="' + store.name + '" maxlength="28"><button class="mini" data-a="saverename" data-store="' + store.id + '">حفظ</button></div>'
+        : '<h2>' + store.name + ' <button class="mini" data-a="rename" data-store="' + store.id + '">تعديل</button></h2>') +
+        '<small class="muted">' + (store.isMain ? 'المتجر الأساسي' : 'فرع') + ' · ' + (G.stage >= 2 ? 'سوبرماركت' : 'بقالة') + '</small></div>',
       '<button class="toggle ' + (store.open ? 'on' : '') + '" data-a="togglestore" data-v="' + store.id + '">' + (store.open ? 'مفتوح' : 'مغلق') + '</button></div>',
       '<div class="grid2 tight">',
       stat('السمعة', Math.round(store.rep) + '/100'),
@@ -1916,6 +2035,13 @@ function viewStore() {
         if (!g) return '';
         return '<b>' + g.name + '</b> · طلب ×' + g.demand.toFixed(2) + ' · ' + govCompLabel(g.comp) + ' ×' + g.comp.toFixed(2) + ' · بيبيع أكتر: ' + g.loves.map(k => CATNAME[k]).join('، ');
       })() + '</div>' : ''),
+      (store.isMain ? '' : (function () {
+        const t = tierOf(store), next = TIER_NEXT[store.tier || 'grocery'];
+        const up = store.upgrading;
+        return '<div class="tierbox"><div class="row-between"><span>التصنيف: <b>' + t.name + '</b></span>' +
+          (up ? chip('بيتبني · ' + up.daysLeft + ' يوم', 'warn') : (next ? '<button class="mini" data-a="tierup" data-store="' + store.id + '">رقّي لـ' + TIER[next].name + ' · ' + fmt(tierCost(G, store)) + '</button>' : chip('أعلى تصنيف', 'good'))) +
+          '</div><p class="muted small">' + t.note + '</p></div>';
+      })()) +
       '<div class="autofillrow ' + (autoFillOn(G, store) ? 'on' : '') + '">' +
       (autoFillOn(G, store)
         ? '<span>التعبئة التلقائية: <b>شغّالة</b> · ' + (autoFillSource(G, store) === 'manager' ? 'مدير الفرع بيملا الرفوف لوحده' : 'مفعّلة يدوي من تاب التوسّع') + '</span>'
@@ -2027,13 +2153,17 @@ function viewExpansion() {
     G.stores.filter(st => !st.isMain).length
       ? G.stores.filter(st => !st.isMain).map(st => {
           const g = GOV[st.gov];
-          return '<div class="warnrow"><strong>' + st.name + '</strong><span>' + (g ? g.name : '—') + ' · صافي أمس ' + fmt(st.lastNet) + ' · إيجار ' + money(st.rent + st.util) + '</span></div>';
+          const t = tierOf(st), next = TIER_NEXT[st.tier || 'grocery'];
+          return '<div class="warnrow"><div><strong>' + st.name + '</strong><small class="muted small">' + (g ? g.name : '—') + ' · ' + t.name + ' · صافي أمس ' + fmt(st.lastNet) + ' · إيجار ' + money(st.rent + st.util) + '</small>' +
+            (st.upgrading ? '<div class="muted small">ترقية لـ' + TIER[st.upgrading.to].name + ' · باقي ' + st.upgrading.daysLeft + ' يوم</div>'
+              : next ? '<button class="mini" data-a="tierup" data-store="' + st.id + '">رقّي لـ' + TIER[next].name + ' · ' + fmt(tierCost(G, st)) + '</button>' : '') +
+            '</div></div>';
         }).join('')
       : '<p class="muted small">مفيش فروع لسه. أول فرع بـ ' + money(branchCostAt(0)) + '، وكل فرع جديد أغلى من اللي قبله.</p>',
     canOpenBranch(G)
       ? '<button class="btn primary" data-a="pickgov">افتح فرع جديد · ' + money(nextBranchCost(G)) + '</button>' +
-        '<p class="muted small">' + (BRANCH_COSTS.length - branchCount(G)) + ' فرع كمان متاحين · الأسعار: ' + BRANCH_COSTS.map(c => fmt(c)).join(' ← ') + '</p>'
-      : (G.stage < 2 ? '<p class="muted small">الفروع بتتفتح في المرحلة الثانية.</p>' : '<p class="muted small">وصلت لأقصى عدد فروع (' + BRANCH_COSTS.length + ').</p>'),
+        '<p class="muted small">مفيش حد أقصى — كل فرع جديد أغلى 60% من اللي قبله: ' + [0,1,2,3,4].map(i => fmt(branchCostAt(i))).join(' ← ') + ' ← …</p>'
+      : '<p class="muted small">الفروع بتتفتح في المرحلة الثانية.</p>',
     '</section>',
     '<section class="card"><h2>التعبئة التلقائية للمتجر الأساسي</h2>',
     '<p class="muted small">' + (autoOpen ? 'شغّالة — بتملا الناقص من أرخص مورد كل يوم. أي متجر فيه مدير فرع بيملا رفوفه لوحده من غير المفتاح ده.' : 'بتتفتح بعد هدف «أول يوم مربح». أي متجر فيه مدير فرع بيملا رفوفه لوحده على طول.') + '</p>',
@@ -2201,7 +2331,19 @@ function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
 function renderSheet() {
+  const old = document.querySelector('.sheetbody');
+  const sc = old ? old.scrollTop : 0;
+  const focus = document.activeElement;
+  const focusKey = focus && focus.dataset && focus.dataset.inp ? (focus.dataset.inp + '|' + (focus.dataset.pid || focus.dataset.idx || '') + '|' + (focus.selectionStart || 0)) : null;
   el('sheetwrap').innerHTML = UI.cart ? cartSheet() : (UI.deptCart ? deptSheet() : (UI.pickGov ? govPicker() : ''));
+  const nb = document.querySelector('.sheetbody');
+  if (nb && sc) nb.scrollTop = sc;
+  if (focusKey) {
+    const [kind, key, caret] = focusKey.split('|');
+    const sel = 'input[data-inp="' + kind + '"]' + (key ? '[data-' + (kind === 'cartqty' || kind === 'deptqty' ? 'pid' : 'idx') + '="' + key + '"]' : '');
+    const again = document.querySelector(sel);
+    if (again) { again.focus(); try { again.setSelectionRange(+caret, +caret); } catch (e) {} }
+  }
 }
 function render() {
   renderHeader();
@@ -2225,12 +2367,23 @@ function act(a, ds) {
     case 'opencart': UI.cart = { supId: v, storeId: G.stores[0].id, items: {}, cat: 'all' }; render(); break;
     case 'closecart': UI.cart = null; render(); break;
     case 'pickgov': UI.pickGov = true; UI.cart = null; render(); break;
+    case 'rename': UI.renaming = ds.store; render(); break;
+    case 'tierup': { const r = startTierUpgrade(G, ds.store); toast(r.ok ? 'بدأت الترقية — ' + r.days + ' يوم' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'saverename': {
+      const inp = document.querySelector('input[data-inp="rename"][data-store="' + ds.store + '"]');
+      const res = renameStore(G, ds.store, inp ? inp.value : '');
+      if (res.ok) { UI.renaming = null; toast('الاسم اتغير لـ ' + res.name, 'good'); }
+      else toast(res.error, 'bad');
+      render(); break;
+    }
     case 'deptopen': UI.deptCart = { storeId: ds.store, items: {} }; UI.cart = null; UI.pickGov = false; render(); break;
     case 'closedept': UI.deptCart = null; render(); break;
     case 'deptq': {
       const cur = UI.deptCart.items[v] || 0;
       UI.deptCart.items[v] = Math.max(0, cur + (+ds.d));
-      render(); break;
+      const inp = document.querySelector('input[data-inp="deptqty"][data-pid="' + v + '"]');
+      if (inp) inp.value = UI.deptCart.items[v];
+      refreshDeptTotals(); break;
     }
     case 'deptconfirm': {
       const items = Object.entries(UI.deptCart.items).filter(([, q]) => q > 0).map(([pid, q]) => ({ productId: pid, qty: q }));
@@ -2253,7 +2406,8 @@ function act(a, ds) {
       const room = Math.max(0, storeCap(store) - invTotal(store) - pendingUnitsFor(G, store.id));
       const inCart = Object.values(c.items).reduce((a, q) => a + (q > 0 ? q : 0), 0);
       let budget = Math.max(0, room - inCart);
-      const list = PRODUCTS.filter(p => supplierHas(sup, p.category) && (c.cat === 'all' || p.category === c.cat));
+      const list = PRODUCTS.filter(p => supplierHas(sup, p.category) && tierAllows(store, p.category) && (c.cat === 'all' || p.category === c.cat));
+  const blocked = PRODUCTS.filter(p => supplierHas(sup, p.category) && !tierAllows(store, p.category)).length;
       const need = list.map(p => ({ p, short: shortFor(G, store, p.id) })).filter(x => x.short > 0).sort((a, b) => b.short - a.short);
       let filled = 0, unitsFilled = 0;
       for (const { p, short } of need) {
@@ -2270,7 +2424,9 @@ function act(a, ds) {
       const pid = v, d = +ds.d;
       const cur = UI.cart.items[pid] || 0;
       UI.cart.items[pid] = Math.max(0, cur + d);
-      renderSheet(); break;
+      const inp = document.querySelector('input[data-inp="cartqty"][data-pid="' + pid + '"]');
+      if (inp) inp.value = UI.cart.items[pid];
+      refreshCartTotals(); break;
     }
     case 'placeorder': {
       const items = Object.entries(UI.cart.items).filter(([, q]) => q > 0).map(([pid, q]) => ({ productId: pid, qty: q }));
@@ -2381,13 +2537,22 @@ document.addEventListener('click', e => {
   e.preventDefault();
   act(a, { v: t.getAttribute('data-v'), d: t.getAttribute('data-d'), i: t.getAttribute('data-i'), idx: t.getAttribute('data-idx'), pid: t.getAttribute('data-pid'), store: t.getAttribute('data-store'), q: t.getAttribute('data-q') });
 });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (!t.dataset || !t.dataset.inp) return;
+  if (t.dataset.inp === 'cartqty' || t.dataset.inp === 'deptqty') {
+    const val = Math.max(0, Math.floor(+t.value || 0));
+    if (t.dataset.inp === 'cartqty') { UI.cart.items[t.dataset.pid] = val; refreshCartTotals(); }
+    else { UI.deptCart.items[t.dataset.pid] = val; refreshDeptTotals(); }
+  }
+});
 document.addEventListener('change', e => {
   const t = e.target;
   if (!t.dataset || !t.dataset.inp) return;
   const kind = t.dataset.inp;
   if (kind === 'price') { setPrice(G, t.dataset.pid, +t.value); refreshProductRow(t.dataset.pid); }
-  else if (kind === 'deptqty') { UI.deptCart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); render(); }
-  else if (kind === 'cartqty') { UI.cart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); renderSheet(); }
+  else if (kind === 'deptqty') { UI.deptCart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); refreshDeptTotals(); }
+  else if (kind === 'cartqty') { UI.cart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); refreshCartTotals(); }
   else if (kind === 'cartstore') { UI.cart.storeId = t.value; render(); }
 
   else if (kind === 'jobqty') { UI.jobQty = UI.jobQty || {}; UI.jobQty[t.dataset.idx] = Math.max(1, Math.floor(+t.value || 1)); }
@@ -2468,7 +2633,8 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
     if (document.hidden) stopClock(); else if (G.speed > 0) startClock();
   });
   if (G.speed > 0) startClock();
-  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, GOVS, GOV, BRANCH_COSTS, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
+  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
+  Object.assign(window.SOUQ, { TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
 </script>
