@@ -296,7 +296,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:14 · 666cdcee';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:25 · 1f5210ff';
 
 const CFG = {
   dayMs: 60000,
@@ -515,6 +515,7 @@ function newGame() {
       totalOrders: 0, totalRevenue: 0, profitableDays: 0, stockoutDays: 0,
       totalWasteCost: 0, totalUnitsSold: 0, factoryUnits: 0, harvests: 0
     },
+    exports: newExports(),
     lastReport: null,
     today: null
   };
@@ -750,6 +751,136 @@ function addToStore(store, pid, qty, unitCost, expiryDay) {
 }
 
 /* ---------- the day ---------- */
+
+/* ---------- export orders ---------- */
+const EXPORT_COUNTRIES = [
+  { id: 'sa', name: 'السعودية', prem: 0.06, shipF: 1.0, days: 4 },
+  { id: 'ae', name: 'الإمارات', prem: 0.08, shipF: 1.05, days: 5 },
+  { id: 'kw', name: 'الكويت', prem: 0.07, shipF: 1.0, days: 5 },
+  { id: 'qa', name: 'قطر', prem: 0.09, shipF: 1.05, days: 6 },
+  { id: 'jo', name: 'الأردن', prem: 0.03, shipF: 0.7, days: 3 },
+  { id: 'ly', name: 'ليبيا', prem: 0.02, shipF: 0.75, days: 3 },
+  { id: 'sd', name: 'السودان', prem: 0.01, shipF: 0.7, days: 3 },
+  { id: 'tr', name: 'تركيا', prem: 0.05, shipF: 1.1, days: 6 },
+  { id: 'it', name: 'إيطاليا', prem: 0.1, shipF: 1.35, days: 9 },
+  { id: 'de', name: 'ألمانيا', prem: 0.11, shipF: 1.4, days: 10 },
+  { id: 'uk', name: 'بريطانيا', prem: 0.12, shipF: 1.45, days: 11 }
+];
+const EXPORT_MIN_DAY = 12;
+const EXP = id => EXPORT_COUNTRIES.find(c => c.id === id) || EXPORT_COUNTRIES[0];
+
+function newExports() {
+  return { offers: [], ships: [], done: [], repeat: {}, totalRevenue: 0, totalProfit: 0 };
+}
+function exportUnlocked(G) { return G.stage >= 2 || G.day >= EXPORT_MIN_DAY; }
+function avgRep(G) { return G.stores.reduce((a, s) => a + s.rep, 0) / Math.max(1, G.stores.length); }
+function exportStock(G, pid) { return G.stores.reduce((a, s) => a + invUnits(s, pid), 0); }
+
+function makeExportOffer(G) {
+  const r = rngOf(G.seed ^ (G.day * 7919 + G.exports.offers.length * 104729 + 17));
+  const pool = [];
+  for (const c of EXPORT_COUNTRIES) {
+    const w = 1 + (G.exports.repeat[c.id] || 0) * 0.6;
+    for (let i = 0; i < Math.round(w * 3); i++) pool.push(c);
+  }
+  const country = pool[Math.floor(r() * pool.length)];
+  const unlocked = PRODUCTS.filter(p => !p.minStage || G.stage >= p.minStage);
+  const stocked = unlocked.filter(p => exportStock(G, p.id) >= 20);
+  const product = (stocked.length && r() < 0.75) ? stocked[Math.floor(r() * stocked.length)] : unlocked[Math.floor(r() * unlocked.length)];
+  const have = exportStock(G, product.id);
+  let qty;
+  if (have >= 10) qty = Math.max(15, Math.round((have * (0.7 + r() * 0.7)) / 5) * 5);
+  else qty = Math.max(10, Math.round(((30 + 18 * G.stores.length) * (0.7 + r() * 0.9)) / 5) * 5);
+  const prem = clamp(1.28 + country.prem + r() * 0.12 + (G.exports.repeat[country.id] || 0) * 0.02, 1.3, 1.6);
+  const unitPrice = Math.max(1, Math.round(product.marketPrice * prem));
+  const shipCost = Math.round(qty * product.cost * 0.16 * country.shipF);
+  return {
+    id: uid('ex'), countryId: country.id, productId: product.id, qty, unitPrice, shipCost,
+    transitDays: country.days, createdDay: G.day, expiresDay: G.day + 5,
+    deadlineDay: G.day + country.days + 2 + Math.floor(r() * 3), seen: false
+  };
+}
+
+function maybeExportOffer(G) {
+  if (!G.exports) G.exports = newExports();
+  const X = G.exports;
+  X.offers = X.offers.filter(o => o.expiresDay >= G.day);
+  if (!exportUnlocked(G)) return null;
+  const maxOpen = 2 + Math.min(4, G.stores.length - 1);
+  if (X.offers.length >= maxOpen) return null;
+  const r = rngOf(G.seed ^ (G.day * 2654435761 + 99));
+  const chance = clamp(0.35 + 0.06 * G.stores.length + avgRep(G) / 500, 0.35, 0.8);
+  if (r() > chance) return null;
+  const o = makeExportOffer(G);
+  X.offers.unshift(o);
+  notify(G, 'good', 'طلب تصدير جديد من ' + EXP(o.countryId).name + ': ' + o.qty + ' × ' + PROD[o.productId].name + ' بسعر ' + money(o.unitPrice) + ' للوحدة.');
+  return o;
+}
+
+function acceptExport(G, offerId) {
+  if (!G.exports) G.exports = newExports();
+  const X = G.exports;
+  const o = X.offers.find(x => x.id === offerId);
+  if (!o) return { ok: false, error: 'العرض ده مش موجود.' };
+  const have = exportStock(G, o.productId);
+  if (have < o.qty) return { ok: false, error: 'مش كفاية بضاعة: عندك ' + fmt(have) + ' من ' + fmt(o.qty) + ' وحدة.' };
+  if (G.cash < o.shipCost) return { ok: false, error: 'مش كفاية كاش للشحن (' + money(o.shipCost) + ').' };
+  let left = o.qty;
+  const order = G.stores.slice().sort((a, b) => invUnits(b, o.productId) - invUnits(a, o.productId));
+  for (const st of order) {
+    if (left <= 0) break;
+    const take = Math.min(left, Math.floor(invUnits(st, o.productId)));
+    if (take > 0) { takeFromStore(st, o.productId, take); left -= take; }
+  }
+  G.cash = Math.round((G.cash - o.shipCost) * 100) / 100;
+  X.offers = X.offers.filter(x => x.id !== o.id);
+  X.ships.unshift({
+    id: o.id, countryId: o.countryId, productId: o.productId, qty: o.qty, unitPrice: o.unitPrice,
+    shipCost: o.shipCost, acceptedDay: G.day, arriveDay: G.day + o.transitDays, deadlineDay: o.deadlineDay
+  });
+  notify(G, 'info', 'اتفقنا على شحنة ' + o.qty + ' ' + PROD[o.productId].name + ' لـ' + EXP(o.countryId).name + ' — توصل يوم ' + (G.day + o.transitDays) + '.');
+  return { ok: true, arriveDay: G.day + o.transitDays, deadlineDay: o.deadlineDay, shipCost: o.shipCost };
+}
+
+function refuseExport(G, offerId) {
+  if (!G.exports) G.exports = newExports();
+  const o = G.exports.offers.find(x => x.id === offerId);
+  if (!o) return { ok: false, error: 'العرض ده مش موجود.' };
+  G.exports.offers = G.exports.offers.filter(x => x.id !== offerId);
+  return { ok: true };
+}
+
+function settleExports(G) {
+  const X = G.exports;
+  if (!X || !X.ships || !X.ships.length) return [];
+  const out = [], keep = [];
+  for (const s of X.ships) {
+    if (s.arriveDay > G.day) { keep.push(s); continue; }
+    const onTime = G.day <= s.deadlineDay;
+    const gross = s.qty * s.unitPrice;
+    const cash = Math.round((onTime ? gross : gross * 0.6) * 100) / 100;
+    G.cash = Math.round((G.cash + cash) * 100) / 100;
+    X.totalRevenue += cash;
+    X.totalProfit += cash - s.shipCost;
+    G.stats.exportRevenue = (G.stats.exportRevenue || 0) + cash;
+    const c = EXP(s.countryId);
+    if (onTime) {
+      G.stores.forEach(st => { st.rep = clamp(st.rep + 1.2, 0, 100); });
+      X.repeat[s.countryId] = (X.repeat[s.countryId] || 0) + 1;
+      notify(G, 'good', 'وصلت شحنة ' + c.name + ' في الميعاد: +' + money(cash) + '. السمعة اتحسنت و' + c.name + ' بقت عميل متكرر.');
+    } else {
+      G.stores.forEach(st => { st.rep = clamp(st.rep - 2.5, 0, 100); });
+      notify(G, 'warn', 'شحنة ' + c.name + ' اتأخرت عن الميعاد — دخل ' + money(cash) + ' بس والسمعة نزلت.');
+    }
+    const rec = { id: s.id, countryId: s.countryId, productId: s.productId, qty: s.qty, unitPrice: s.unitPrice, shipCost: s.shipCost, acceptedDay: s.acceptedDay, arriveDay: s.arriveDay, deadlineDay: s.deadlineDay, doneDay: G.day, cash, onTime };
+    X.done.unshift(rec);
+    if (X.done.length > 12) X.done.length = 12;
+    out.push(rec);
+  }
+  X.ships = keep;
+  return out;
+}
+
 function advanceDay(G) {
   const rep = {
     day: G.day + 1, revenue: 0, cogs: 0, waste: 0, rent: 0, utilities: 0, salaries: 0,
@@ -945,6 +1076,10 @@ function advanceDay(G) {
       notify(G, 'good', store.name + ' بقى ' + t.name + ' — ' + t.note + '.');
     }
   }
+
+  // export orders: settle arrivals, then maybe a new offer
+  settleExports(G);
+  maybeExportOffer(G);
 
   // factory wages
   const factoryWages = G.factories.reduce((a, f) => a + (f.workers || 0) * FACTORY_WAGE, 0);
@@ -1597,6 +1732,8 @@ function load() {
     const G = JSON.parse(raw);
     if (!G || !G.stores || !G.stores.length) return null;
     G.settings = G.settings || { autoRestock: false, tutorialDone: false, lastTab: 'home' };
+    if (!G.exports) G.exports = newExports();
+    if (!G.stats) G.stats = { totalOrders: 0, totalRevenue: 0, profitableDays: 0, stockoutDays: 0, totalWasteCost: 0, totalUnitsSold: 0, factoryUnits: 0, harvests: 0 };
     return G;
   } catch (e) { return null; }
 }
@@ -1691,7 +1828,7 @@ function renderNav() {
   ).join('');
   el('nav').dataset.built = '1';
   }
-  [...el('nav').children].forEach(b => b.classList.toggle('on', b.dataset.v === UI.tab));
+  [...el('nav').children].forEach(b => b.classList.toggle('on', b.dataset.v === (UI.tab === 'export' ? 'home' : UI.tab)));
   measureNav();
 }
 /* keep the page padding in step with the real nav height (safe-area aware) */
@@ -1755,6 +1892,11 @@ function viewHome() {
       '<button class="step ' + (done ? 'done' : '') + '" data-a="tab" data-v="' + tab + '"><span>' + label + '</span><b>' + (done ? 'تم' : 'روح') + '</b></button>'
     ).join('') + '</section>',
     '<section class="card"><h2>أحداث جارية</h2>' + (events || '<p class="muted">مفيش أحداث حالياً — السوق هادي.</p>') + '</section>',
+    '<section class="card"><div class="row-between"><h2>التصدير للخارج</h2>' + ((G.exports && G.exports.offers.some(o => !o.seen)) ? chip(G.exports.offers.length + ' طلب جديد', 'good') : '') + '</div>' +
+      (exportUnlocked(G) ? [
+        '<p class="muted small">' + ((G.exports && G.exports.offers.length) ? G.exports.offers.length + ' عرض مستني قرارك' : 'مفيش عروض جديدة دلوقتي — العروض بتيجي كل كام يوم') + ' · شحنات في الطريق: ' + ((G.exports && G.exports.ships.length) || 0) + ' · إيراد التصدير: ' + money((G.exports && G.exports.totalRevenue) || 0) + '</p>',
+        '<button class="btn sm" data-a="openexports">افتح طلبات التصدير' + ((G.exports && G.exports.offers.length) ? ' (' + G.exports.offers.length + ')' : '') + '</button>'
+      ].join('') : '<p class="muted small">بيتفتح في المرحلة الثانية — بعد ما توسّع لسوبرماركت.</p>') + '</section>',
     '<section class="card"><h2>طلبات في الطريق</h2>' + (orders || '<p class="muted">مفيش طلبات في الطريق.</p>') + '</section>',
     '<section class="card"><h2>آخر الأخبار</h2>' + (G.notifs.slice(0, 8).map(n =>
       '<div class="notif ' + n.kind + '"><span>يوم ' + n.day + '</span>' + n.text + '</div>').join('') || '<p class="muted">مفيش أخبار جديدة.</p>') + '</section>'
@@ -2366,8 +2508,65 @@ function viewSettings() {
   ].join('');
 }
 
+
+/* ---------- export orders ---------- */
+function markExportsSeen() { if (G.exports && G.exports.offers) G.exports.offers.forEach(o => { o.seen = true; }); }
+function viewExport() {
+  const X = G.exports || newExports();
+  markExportsSeen();
+  const pending = X.offers.length;
+  const offers = X.offers.slice().sort((a, b) => a.expiresDay - b.expiresDay).map(o => {
+    const c = EXP(o.countryId), p = PROD[o.productId];
+    const have = exportStock(G, o.productId);
+    const enough = have >= o.qty;
+    const gross = o.qty * o.unitPrice;
+    const profit = gross - o.shipCost - o.qty * p.cost;
+    return [
+      '<section class="card exportcard">',
+      '<div class="row-between"><div><h2>' + c.name + '</h2><small class="muted">' + p.name + ' · ' + fmt(o.qty) + ' ' + p.unit + '</small></div>' + chip('لحد يوم ' + o.expiresDay, 'warn') + '</div>',
+      '<div class="grid2 tight">',
+      stat('سعر الوحدة', money(o.unitPrice), 'good'),
+      stat('إجمالي البيع', money(gross)),
+      stat('الشحن', money(o.shipCost), 'bad'),
+      stat('مدة الشحن', o.transitDays + ' يوم'),
+      stat('آخر ميعاد للتسليم', 'يوم ' + o.deadlineDay),
+      stat('المتاح عندك', fmt(have) + (enough ? '' : ' · ناقص ' + fmt(o.qty - have)), enough ? 'good' : 'bad'),
+      '</div>',
+      '<p class="muted small">ربح متوقع ' + money(profit) + ' · السعر المحلي ' + money(p.marketPrice) + ' يعني زيادة ' + Math.round((o.unitPrice / p.marketPrice - 1) * 100) + '٪.</p>',
+      '<div class="rowgap">' + (enough
+        ? '<button class="btn sm" data-a="acceptexport" data-v="' + o.id + '">اقبل الشحنة</button>'
+        : '<span class="chip bad">ناقص بضاعة</span><button class="btn sm" data-a="tab" data-v="inventory">روح للمخزون</button>') +
+      '<button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button></div>',
+      '</section>'
+    ].join('');
+  }).join('');
+  const ships = X.ships.map(s => {
+    const c = EXP(s.countryId), p = PROD[s.productId];
+    const left = Math.max(0, s.arriveDay - G.day);
+    const late = s.arriveDay > s.deadlineDay;
+    return '<div class="warnrow"><strong>' + c.name + '</strong><span>' + fmt(s.qty) + ' ' + p.name + ' · توصل بعد ' + left + ' يوم · ' + money(s.qty * s.unitPrice) + ' · ' + (late ? chip('متأخرة عن الميعاد', 'bad') : chip('في الميعاد', 'good')) + '</span></div>';
+  }).join('');
+  const done = X.done.slice(0, 6).map(d => {
+    const c = EXP(d.countryId), p = PROD[d.productId];
+    return '<div class="warnrow"><strong>' + c.name + '</strong><span>' + fmt(d.qty) + ' ' + p.name + ' · ' + money(d.cash) + ' · ' + (d.onTime ? chip('في الميعاد', 'good') : chip('متأخرة', 'bad')) + '</span></div>';
+  }).join('');
+  return [
+    '<section class="card"><div class="row-between"><h1>طلبات التصدير</h1><button class="mini" data-a="tab" data-v="home">‹ رجوع</button></div>',
+    '<p class="muted small">عروض من بلاد برة: بضاعة من مخزنك بسعر أعلى، بتشحن وبتوصل بعد أيام. اللي بيوصل في الميعاد بيرفع السمعة وبيفتحلك عملاء متكررين.</p>',
+    '<div class="grid2 tight">',
+    stat('عروض مستنية', pending),
+    stat('شحنات في الطريق', X.ships.length),
+    stat('إجمالي إيراد التصدير', money(X.totalRevenue), X.totalRevenue ? 'good' : ''),
+    stat('صافي ربح التصدير', money(X.totalProfit), X.totalProfit >= 0 ? 'good' : 'bad'),
+    '</div></section>',
+    pending ? offers : '<section class="card"><p class="muted">مفيش عروض جديدة دلوقتي. العروض بتوصل كل كام يوم — كل ما سمعتك ومتاجرك تكبر، العروض تزيد.</p></section>',
+    '<section class="card"><h2>شحنات في الطريق</h2>' + (ships || '<p class="muted">مفيش شحنات متحركة.</p>') + '</section>',
+    done ? '<section class="card"><h2>آخر الشحنات اللي وصلت</h2>' + done + '</section>' : ''
+  ].join('');
+}
+
 /* ---------- render ---------- */
-const VIEWS = { home: viewHome, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
+const VIEWS = { home: viewHome, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
 function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
@@ -2400,7 +2599,7 @@ function renderTab() { renderNav(); renderView(); }
 function act(a, ds) {
   const v = ds.v, i = ds.i;
   switch (a) {
-    case 'tab': UI.tab = v; G.settings.lastTab = v; if (v !== 'store') UI.storeView = null; renderTab(); break;
+    case 'tab': UI.tab = v; G.settings.lastTab = v; if (v !== 'store') UI.storeView = null; if (v === 'export') markExportsSeen(); renderTab(); break;
     case 'speed': G.speed = +v; render(); if (G.speed > 0) startClock(); else stopClock(); break;
     case 'nextday': G.progress = 0; advanceDay(G); render(); lastPct = -1; break;
     case 'cat': UI.cat = v; [...document.querySelectorAll('[data-a="cat"]')].forEach(b => b.classList.toggle('on', b.dataset.v === v)); filterProductRows(); break;
@@ -2482,6 +2681,9 @@ function act(a, ds) {
     case 'fire': fire(G, ds.store, v); render(); break;
     case 'togglestore': toggleStore(G, v); render(); break;
     case 'openstore': UI.storeView = v; render(); break;
+    case 'openexports': UI.tab = 'export'; G.settings.lastTab = 'export'; markExportsSeen(); save(G); render(); break;
+    case 'acceptexport': { const res = acceptExport(G, v); toast(res.ok ? 'اتفقنا — الشحنة توصل يوم ' + res.arriveDay : res.error, res.ok ? 'good' : 'bad'); if (res.ok) save(G); render(); break; }
+    case 'refuseexport': { const res = refuseExport(G, v); toast(res.ok ? 'اترفض — مفيش أي تكلفة' : res.error, 'info'); if (res.ok) save(G); render(); break; }
     case 'closestore': UI.storeView = null; render(); break;
     case 'takeloan': { const amt = +(el('loanamt') ? el('loanamt').value : 8000); const r = takeLoan(G, amt); toast(r.ok ? 'تم صرف القرض' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'repayloan': { const r = repayLoan(G); toast(r.ok ? 'تم السداد' : (r.error || 'مش متاح'), r.ok ? 'good' : 'bad'); render(); break; }
@@ -2679,7 +2881,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('resize', measureNav);
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
-  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
+  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
   Object.assign(window.SOUQ, { TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
