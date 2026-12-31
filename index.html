@@ -47,10 +47,10 @@ b{font-weight:700}
 .spd{border:1px solid var(--border);background:#fff;color:var(--ink);border-radius:9px;padding:5px 6px;font-size:11.5px;font-weight:600;cursor:pointer;font-family:inherit}
 .spd.on{background:var(--primary);color:#fff;border-color:var(--primary)}
 .spd.next{background:var(--gold-soft);border-color:#f0d9a8;color:var(--gold)}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:9px}
-.stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 8px;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:9px}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 8px;min-width:0;overflow:hidden}
 .stat span{display:block;color:var(--muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.stat strong{display:block;font-size:14px;line-height:1.35}
+.stat strong{display:block;font-size:14px;line-height:1.3;overflow-wrap:anywhere;word-break:break-word;max-width:100%}
 .stat.good strong{color:var(--good)}
 .stat.bad strong{color:var(--bad)}
 .daybar{height:3px;background:var(--border);border-radius:3px;margin-top:8px;overflow:hidden}
@@ -343,7 +343,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 19:04 · 8875e68c';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 19:28 · c71d2551';
 
 const CFG = {
   dayMs: 60000,
@@ -884,8 +884,10 @@ function makeExportOffer(G) {
   const pick = (withStock.length && r() < 0.8) ? withStock[Math.floor(r() * withStock.length)] : weighted[Math.floor(r() * weighted.length)];
   const product = PROD[pick.productId];
   const prem = clamp(1.28 + country.prem + r() * 0.12 + (G.exports.repeat[country.id] || 0) * 0.02, 1.3, 1.6);
-  const unitPrice = Math.max(1, Math.round(product.marketPrice * prem));
   const f = G.factories[pick.factoryIdx];
+  const quality = f.quality || 0;
+  const qualityMult = 1 + 0.04 * quality;                 // every quality level adds 4% on the export price
+  const unitPrice = Math.max(1, Math.round(product.marketPrice * prem * qualityMult));
   const cap = Math.max(1, factoryCapacity(f));
   // size the order to his factory throughput and to his size
   const byProduction = cap * (8 + r() * 6);
@@ -895,7 +897,7 @@ function makeExportOffer(G) {
   const shipCost = Math.round(qty * product.cost * 0.16 * country.shipF);
   return {
     id: uid('ex'), countryId: country.id, productId: product.id, factoryIdx: pick.factoryIdx, factoryType: pick.factoryType,
-    qty, unitPrice, shipCost, transitDays: country.days, createdDay: G.day,
+    qty, unitPrice, quality, qualityMult, shipCost, transitDays: country.days, createdDay: G.day,
     expiresDay: G.day + 10, deadlineDay: G.day + country.days + 3 + Math.floor(r() * 4), seen: false
   };
 }
@@ -2070,7 +2072,16 @@ function toast(msg, kind) {
   toast._t = setTimeout(() => { t.className = 'toast'; }, 2600);
 }
 const chip = (txt, cls) => '<span class="chip ' + (cls || '') + '">' + txt + '</span>';
-const stat = (label, value, cls) => '<div class="stat ' + (cls || '') + '"><span>' + label + '</span><strong>' + value + '</strong></div>';
+const statFont = (txt) => {
+  const n = String(txt).replace(/<[^>]*>/g, '').length;
+  if (n <= 7) return 14;
+  if (n <= 9) return 12.5;
+  if (n <= 11) return 11;
+  if (n <= 13) return 9.8;
+  if (n <= 16) return 8.8;
+  return 8;
+};
+const stat = (label, value, cls) => '<div class="stat ' + (cls || '') + '"><span>' + label + '</span><strong style="font-size:' + statFont(value) + 'px">' + value + '</strong></div>';
 
 function netTrend() {
   const h = G.history.slice(0, 14).reverse();
@@ -2803,12 +2814,23 @@ function viewFactories() {
       '<button class="btn sm" data-a="sellgrp" data-v="' + g.key + '">بيع جملة · ' + money(groupValue(g, 'wholesale')) + '</button>' +
       '</div></div>';
   }).join('');
-  const log = (G.finishedLog || []).slice(0, 5).map(l =>
-    '<span class="logchip">' + (PROD[l.productId] ? PROD[l.productId].name : 'منتج') + ' · ' + fmt(l.qty) + ' · يوم ' + l.day + (l.sold ? ' · اتباع تلقائي' : '') + '</span>').join('');
+  const logRows = [];
+  for (const l of (G.finishedLog || [])) {
+    const k = l.productId + '|' + l.day + '|' + (l.sold ? 1 : 0) + '|' + l.qty;
+    const hit = logRows.find(x => x.k === k);
+    if (hit) hit.n++;
+    else logRows.push({ k, l, n: 1 });
+  }
+  const log = logRows.slice(0, 5).map(r =>
+    '<span class="logchip">' + (PROD[r.l.productId] ? PROD[r.l.productId].name : 'منتج') + ' · ' + fmt(r.l.qty) + ' · يوم ' + r.l.day + (r.l.sold ? ' · اتباع تلقائي' : '') + (r.n > 1 ? ' ×' + r.n : '') + '</span>').join('');
+  const autoCount = G.factories.filter(f => f.autoSell).length;
+  const emptyMsg = G.factories.length === 0
+    ? 'لسه مفيش مصنع — افتح مصنع من تحت وابدأ طلب إنتاج.'
+    : (autoCount ? 'البيع التلقائي شغّال في ' + autoCount + ' مصنع، فكل إنتاجهم بيتبيع بالجملة على طول. اقفله من جوه المصنع عشان البضاعة تتحول هنا.' : 'مفيش إنتاج جاهز دلوقتي — افتح مصنع من تحت وابدأ طلب إنتاج.');
   const readyBlock = '<section class="card"><div class="row-between"><h2>الإنتاج الجاهز</h2>' + (readyTotal ? chip(fmt(readyTotal) + ' وحدة', 'good') : '') + '</div>' +
     (groups.length
       ? '<div class="rowgap" style="margin:6px 0 10px"><button class="btn sm primary" data-a="deliverall">نقل الكل للمتجر</button><button class="btn sm" data-a="sellall">بيع الكل بالجملة</button></div>' + readyRows
-      : '<p class="muted small">مفيش إنتاج جاهز دلوقتي — افتح مصنع وابدأ طلب إنتاج.</p>') +
+      : '<p class="muted small">' + emptyMsg + '</p>') +
     (log ? '<p class="muted small" style="margin-top:10px">آخر الدفعات: ' + log + '</p>' : '') +
     '</section>';
   return [
@@ -2906,6 +2928,7 @@ function viewExport() {
       '<p class="muted small">من مصنع: <b>' + fname + '</b>' + (fin.parts.length ? ' · جاهز عندك ' + fmt(fin.qty) + ' عبوة' : ' · لسه مفيش إنتاج جاهز') + '</p>',
       '<div class="grid2 tight">',
       stat('سعر الوحدة', money(o.unitPrice), 'good'),
+      stat('على جودة', (o.quality || 0) + (o.qualityMult ? ' · +' + Math.round((o.qualityMult - 1) * 100) + '%' : ''), (o.quality || 0) > 0 ? 'good' : ''),
       stat('إجمالي البيع', money(gross), 'good'),
       stat('عربون فوري', money(pay.deposit), 'good'),
       stat('الباقي عند الوصول', money(pay.balance)),
@@ -2914,7 +2937,7 @@ function viewExport() {
       stat('آخر ميعاد للتسليم', 'يوم ' + o.deadlineDay),
       stat('المطلوب / الجاهز', fmt(o.qty) + ' / ' + fmt(fin.qty), enough ? 'good' : 'bad'),
       '</div>',
-      '<p class="muted small">عربون فوري ' + money(pay.deposit) + ' ج.م · الباقي ' + money(pay.balance) + ' عند الوصول · ربح متوقع ' + money(profit) + ' · زيادة ' + Math.round((o.unitPrice / p.marketPrice - 1) * 100) + '٪ عن السعر المحلي.</p>',
+      '<p class="muted small">عربون فوري ' + money(pay.deposit) + ' ج.م · الباقي ' + money(pay.balance) + ' عند الوصول · ربح متوقع ' + money(profit) + ' · زيادة ' + Math.round((o.unitPrice / p.marketPrice - 1) * 100) + '٪ عن السعر المحلي' + ((o.quality || 0) > 0 ? '، منها ' + Math.round((o.qualityMult - 1) * 100) + '٪ من جودة المصنع' : '') + '.</p>',
       (plan.missing > 0
         ? '<div class="shortnote' + ((plan.canMake && plan.prodDays <= 60) ? '' : ' bad') + '">ناقص ' + fmt(plan.missing) + ' عبوة — لازم تنتجها قبل يوم ' + plan.deadline + '.' +
           (plan.hasFactory ? ' مصنعك بيعمل ' + fmt(plan.cap) + '/يوم يعني ' + plan.prodDays + ' يوم إنتاج + ' + o.transitDays + ' شحن.' : '') +
