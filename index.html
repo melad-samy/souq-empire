@@ -123,7 +123,13 @@ input[type=number]{-moz-appearance:textfield}
 .catrow::-webkit-scrollbar{display:none}
 .cat{flex:0 0 auto;border:1px solid var(--border);background:#fff;color:var(--muted);border-radius:999px;padding:5px 11px;font-family:inherit;font-size:12px;cursor:pointer}
 .cat.on{background:var(--primary);color:#fff;border-color:var(--primary)}
-.prow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 0;border-bottom:1px solid var(--border)}
+.prow{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px;padding:9px 0;border-bottom:1px solid var(--border)}
+.pinfo{grid-column:1;grid-row:1}
+.pprice{grid-column:2;grid-row:1}
+.pnums{grid-column:1;grid-row:2;display:flex;gap:14px}
+.pnums span{display:block;font-size:9.5px;color:var(--muted)}
+.pnums b{font-size:12.5px}
+.pflags{grid-column:2;grid-row:2;display:flex;align-items:center;gap:4px;justify-self:end}
 .prow:last-child{border-bottom:0}
 .pinfo{flex:1 1 130px;min-width:0}
 .pinfo strong{display:block;font-size:13.5px}
@@ -228,7 +234,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:12 · 087093fe';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:13 · 18a613e3';
 
 const CFG = {
   dayMs: 60000,
@@ -1241,10 +1247,12 @@ function viewProducts() {
       '<div class="prow">',
       '<div class="pinfo"><strong>' + p.name + '</strong><small>' + p.unit + ' · تكلفة ' + fmt(p.cost) + ' · سوق ' + fmt(p.marketPrice) + '</small></div>',
       '<div class="pprice"><input type="number" min="0" step="1" data-inp="price" data-pid="' + p.id + '" value="' + price + '"><span>ج.م</span></div>',
-      '<div class="pmeta"><span class="muted">هامش</span><b>' + margin.toFixed(0) + '%</b></div>',
-      '<div class="pmeta"><span class="muted">طلب متوقع/يوم</span><b>' + fmt1(dem) + '</b></div>',
-      '<div class="pmeta"><span class="muted">مخزون</span><b>' + fmt(stock) + '</b></div>',
-      '<div class="pstat">' + status + '<button class="mini" data-a="resetprice" data-pid="' + p.id + '">سعر السوق</button></div>',
+      '<div class="pnums">',
+      '<div><span>هامش</span><b>' + margin.toFixed(0) + '%</b></div>',
+      '<div><span>طلب متوقع/يوم</span><b>' + fmt1(dem) + '</b></div>',
+      '<div><span>مخزون</span><b>' + fmt(stock) + '</b></div>',
+      '</div>',
+      '<div class="pflags">' + status + '<button class="mini" data-a="resetprice" data-pid="' + p.id + '">سعر السوق</button></div>',
       '</div>'
     ].join('');
   }).join('');
