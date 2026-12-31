@@ -296,6 +296,13 @@ input[type=number]{-moz-appearance:textfield}
 .factrow.open .farrow{transform:rotate(-90deg)}
 .factdetail{margin-top:0;border-top-left-radius:0;border-top-right-radius:0}
 
+.loanrow{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:8px;background:var(--surface)}
+.loanrow strong{font-size:13.5px}
+.loanrow small{display:block;color:var(--muted);font-size:11.5px;margin:4px 0 6px;line-height:1.45}
+.loanrow .btn{width:100%}
+.payoffbox{margin-top:8px;padding:10px 12px;border:1px solid var(--warn,#b45309);border-radius:var(--radius-sm);background:var(--surface2)}
+.payoffbox p{margin:0 0 8px;font-size:12.5px}
+
 </style>
 </head>
 <body>
@@ -323,7 +330,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:41 · f490c51c';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:44 · 54587f84';
 
 const CFG = {
   dayMs: 60000,
@@ -1430,26 +1437,67 @@ function toggleStore(G, storeId) {
   notify(G, 'info', (s.open ? 'تم فتح ' : 'تم غلق ') + s.name + '.');
   save(G);
 }
-function takeLoan(G, amount) {
-  if (G.loan) return { ok: false, error: 'عندك قرض شغّال — سدده الأول.' };
+const LOAN_TIERS = [
+  { id: 'quick', label: 'قرض سريع', frac: 0.08, days: 30, rate: 0.08 },
+  { id: 'mid', label: 'قرض متوسط', frac: 0.22, days: 45, rate: 0.10 },
+  { id: 'big', label: 'قرض كبير', frac: 0.5, days: 60, rate: 0.12 },
+  { id: 'max', label: 'أقصى تمويل', frac: 1, days: 90, rate: 0.15 }
+];
+function avgDailyNet(G) {
+  const h = (G.history || []).slice(0, 7);
+  if (!h.length) return 0;
+  return h.reduce((a, r) => a + (r.net || 0), 0) / h.length;
+}
+function loanOffers(G) {
   const lim = loanLimit(G);
-  if (!(amount > 0) || amount > lim) return { ok: false, error: 'المبلغ أكبر من الحد المتاح (' + money(lim) + ').' };
-  const interest = Math.round(amount * CFG.loanInterest * 100) / 100;
-  const total = amount + interest;
-  G.loan = { principal: amount, interest, balance: total, daily: Math.round((total / CFG.loanDays) * 100) / 100, daysLeft: CFG.loanDays };
-  G.cash += amount;
-  notify(G, 'info', 'قرض ' + money(amount) + ' — القسط اليومي ' + money(G.loan.daily) + ' لمدة ' + CFG.loanDays + ' يوم.');
+  const avg = avgDailyNet(G);
+  const out = [];
+  for (const t of LOAN_TIERS) {
+    const amount = Math.max(5000, Math.round(lim * t.frac / 5000) * 5000);
+    if (amount > lim) continue;
+    if (out.some(o => o.amount === amount)) continue;
+    const interest = Math.round(amount * t.rate);
+    const total = amount + interest;
+    const daily = Math.round((total / t.days) * 100) / 100;
+    const bar = Math.max(2000, avg * 0.5);
+    out.push({ id: t.id, label: t.label, amount, days: t.days, rate: t.rate, interest, total, daily, avgNet: Math.round(avg), safe: daily <= bar });
+  }
+  return out;
+}
+function loanOfferById(G, id) { return loanOffers(G).find(o => o.id === id) || null; }
+function takeLoan(G, arg) {
+  if (G.loan) return { ok: false, error: 'عندك قرض شغّال — سدده الأول.' };
+  let offer = null;
+  if (typeof arg === 'string') offer = loanOfferById(G, arg);
+  else {
+    const lim = loanLimit(G);
+    const amount = Math.round((+arg || 0) / 500) * 500;
+    if (!(amount > 0) || amount > lim) return { ok: false, error: 'المبلغ أكبر من الحد المتاح (' + money(lim) + ').' };
+    const interest = Math.round(amount * CFG.loanInterest);
+    const total = amount + interest;
+    offer = { amount, days: CFG.loanDays, rate: CFG.loanInterest, interest, total, daily: Math.round((total / CFG.loanDays) * 100) / 100, label: 'قرض' };
+  }
+  if (!offer) return { ok: false, error: 'عرض القرض ده مش متاح.' };
+  G.loan = { principal: offer.amount, interest: offer.interest, balance: offer.total, daily: offer.daily, daysLeft: offer.days, days: offer.days, rate: offer.rate, label: offer.label };
+  G.cash += offer.amount;
+  notify(G, 'info', offer.label + ' ' + money(offer.amount) + ' — القسط اليومي ' + money(offer.daily) + ' لمدة ' + offer.days + ' يوم، وإجمالي السداد ' + money(offer.total) + '.');
   save(G);
-  return { ok: true };
+  return { ok: true, offer };
+}
+function loanPayoff(G) {
+  if (!G.loan) return 0;
+  return Math.round(G.loan.balance * 100) / 100;
 }
 function repayLoan(G) {
-  if (!G.loan) return;
-  if (G.cash < G.loan.balance) return { ok: false, error: 'الكاش مش كفاية للسداد.' };
-  G.cash -= G.loan.balance;
-  notify(G, 'good', 'تم سداد القرض مبكرًا.');
+  if (!G.loan) return { ok: false, error: 'مفيش قرض أصلاً.' };
+  const payoff = loanPayoff(G);
+  if (G.cash < payoff) return { ok: false, error: 'الكاش مش كفاية للسداد — ناقص ' + money(payoff - G.cash) + '.' };
+  G.cash = Math.round((G.cash - payoff) * 100) / 100;
+  const saved = Math.round((G.loan.balance - G.loan.principal) * 100) / 100;
+  notify(G, 'good', 'سدّدت القرض كله بـ ' + money(payoff) + ' — القسط اليومي وقف من النهاردة.');
   G.loan = null;
   save(G);
-  return { ok: true };
+  return { ok: true, paid: payoff, savedInterest: Math.max(0, saved) };
 }
 function expandStage2(G) {
   if (G.stage >= 2) return { ok: false, error: 'إنت بالفعل في المرحلة الثانية.' };
@@ -1848,7 +1896,7 @@ const TABS = [
 ];
 
 let G = load() || newGame();
-const UI = { tab: G.settings.lastTab || 'home', openFacts: {}, rawQty: {}, cart: null, deptCart: null, farmCrop: null, renaming: null, storeView: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
+const UI = { tab: G.settings.lastTab || 'home', payoff: false, openFacts: {}, rawQty: {}, cart: null, deptCart: null, farmCrop: null, renaming: null, storeView: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
 
 /* ---------- tiny bits ---------- */
 const el = id => document.getElementById(id);
@@ -2360,15 +2408,23 @@ function viewFinance() {
     G.loan ? [
       '<div class="grid2 tight">',
       stat('أصل القرض', money(G.loan.principal)),
-      stat('المتبقي', money(G.loan.balance)),
+      stat('المتبقي', money(loanPayoff(G))),
       stat('القسط اليومي', money(G.loan.daily)),
       stat('أيام متبقية', G.loan.daysLeft),
       '</div>',
-      '<button class="btn" data-a="repayloan">سداد مبكر</button>'
+      UI.payoff
+        ? '<div class="payoffbox"><p>هتدفع النهاردة <b>' + money(loanPayoff(G)) + '</b> ويقفل القرض، والقسط اليومي يقف من النهاردة.</p>' +
+          '<div class="rowgap"><button class="btn primary" data-a="confirmpayoff">أكّد السداد</button><button class="btn" data-a="cancelpayoff">إلغاء</button></div></div>'
+        : '<button class="btn" data-a="payoff">سداد مبكر · ' + money(loanPayoff(G)) + '</button>'
     ].join('') : [
-      '<p class="muted small">مفيش قرض حالي. أقصى قرض متاح ' + money(lim) + ' — فايدة 8% على 60 يوم.</p>',
-      '<label class="lbl">مبلغ القرض<input type="number" min="500" step="500" data-inp="loan" value="' + Math.min(lim, 8000) + '"></label>',
-      '<button class="btn primary" data-a="takeloan">اطلب القرض</button>'
+      '<p class="muted small">اختار تمويل على قد شغلك. كل عرض بيوريك القسط اليومي وإجمالي السداد قبل ما تاخده. أقصى تمويل متاح دلوقتي ' + money(loanLimit(G)) + '.</p>',
+      loanOffers(G).map(o =>
+        '<div class="loanrow">' +
+        '<div class="row-between"><strong>' + o.label + '</strong><span class="chip good">' + money(o.amount) + '</span></div>' +
+        '<small>قسط ' + money(o.daily) + '/يوم · ' + o.days + ' يوم · إجمالي السداد ' + money(o.total) + ' (فايدة ' + money(o.interest) + ' = ' + Math.round(o.rate * 100) + '%)</small>' +
+        (o.safe ? '' : '<div class="rawnote bad">القسط ده أكبر من نص متوسط أرباحك اليومية (' + money(o.avgNet) + ') — ممكن يعطلك عن السداد.</div>') +
+        '<button class="btn sm primary" data-a="takeloan" data-v="' + o.id + '">خد القرض</button>' +
+        '</div>').join('')
     ].join(''),
     '</section>',
     '<section class="card"><h2>قائمة الدخل — آخر 7 أيام</h2><div class="pl">',
@@ -2834,8 +2890,11 @@ function act(a, ds) {
     case 'acceptexport': { const res = acceptExport(G, v); toast(res.ok ? 'اتفقنا — الشحنة توصل يوم ' + res.arriveDay : res.error, res.ok ? 'good' : 'bad'); if (res.ok) save(G); render(); break; }
     case 'refuseexport': { const res = refuseExport(G, v); toast(res.ok ? 'اترفض — مفيش أي تكلفة' : res.error, 'info'); if (res.ok) save(G); render(); break; }
     case 'closestore': UI.storeView = null; render(); break;
-    case 'takeloan': { const amt = +(el('loanamt') ? el('loanamt').value : 8000); const r = takeLoan(G, amt); toast(r.ok ? 'تم صرف القرض' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
-    case 'repayloan': { const r = repayLoan(G); toast(r.ok ? 'تم السداد' : (r.error || 'مش متاح'), r.ok ? 'good' : 'bad'); render(); break; }
+    case 'takeloan': { const r = takeLoan(G, v); toast(r.ok ? 'تم صرف ' + money(r.offer.amount) + ' — القسط ' + money(r.offer.daily) + '/يوم' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'payoff': UI.payoff = true; render(); break;
+    case 'cancelpayoff': UI.payoff = false; render(); break;
+    case 'confirmpayoff': { const r = repayLoan(G); toast(r.ok ? 'سدّدت ' + money(r.paid) + ' والقرض اتقفل' : r.error, r.ok ? 'good' : 'bad'); if (r.ok) UI.payoff = false; render(); break; }
+
     case 'stage2': { const r = expandStage2(G); toast(r.ok ? 'مبروك! بقيت سوبرماركت' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'promo': { const r = buyPromo(G); toast(r.ok ? 'العرض شغّال' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'loyalty': { const r = buyLoyalty(G); toast(r.ok ? 'تم تفعيل الولاء' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
@@ -3052,7 +3111,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('resize', measureNav);
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
-  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
+  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
   Object.assign(window.SOUQ, { TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
