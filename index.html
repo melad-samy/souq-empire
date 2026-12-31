@@ -22,7 +22,6 @@ body{
   font-family:"Segoe UI","Noto Naskh Arabic","Geeza Pro","Tahoma",system-ui,-apple-system,sans-serif;
   font-size:var(--fs); line-height:1.6; overflow-x:hidden;
   background-image:radial-gradient(circle at 100% 0%, #f2efe2 0%, transparent 45%), radial-gradient(circle at 0% 100%, #eaf1e7 0%, transparent 40%);
-  background-attachment:fixed;
 }
 #app{max-width:440px;margin:0 auto;padding:0 12px 96px}
 h1{font-size:19px;margin:0 0 4px}
@@ -37,7 +36,7 @@ p{margin:0 0 8px}
 b{font-weight:700}
 
 /* header */
-#hdr{position:sticky;top:0;z-index:20;background:rgba(253,251,247,.94);backdrop-filter:blur(10px);padding:10px 0 6px;border-bottom:1px solid var(--border);margin:0 -12px 12px;padding-inline:12px}
+#hdr{position:sticky;top:0;z-index:20;background:#fdfbf7;padding:10px 0 6px;border-bottom:1px solid var(--border);margin:0 -12px 12px;padding-inline:12px}
 .hrow{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .brand{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
 .brand .logo{width:28px;height:28px;border-radius:10px;background:var(--primary);color:#fff;display:grid;place-items:center;flex:none}
@@ -57,7 +56,7 @@ b{font-weight:700}
 .daybar i{display:block;height:100%;background:var(--primary-2);transition:width .2s linear}
 
 /* nav */
-#nav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:flex;gap:2px;overflow-x:auto;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:rgba(255,255,255,.97);border-top:1px solid var(--border);backdrop-filter:blur(10px);scrollbar-width:none}
+#nav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:flex;gap:2px;overflow-x:auto;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:#ffffff;border-top:1px solid var(--border);scrollbar-width:none}
 #nav::-webkit-scrollbar{display:none}
 .tab{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:2px;background:none;border:0;padding:5px 7px;border-radius:11px;color:var(--muted);font-family:inherit;font-size:9.5px;cursor:pointer;min-width:56px}
 .tab.on{background:var(--primary-soft);color:var(--primary)}
@@ -249,7 +248,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:29 · e7eac855';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 16:31 · 224e3936';
 
 const CFG = {
   dayMs: 60000,
@@ -1228,9 +1227,13 @@ function renderHeader() {
 
 /* ---------- nav ---------- */
 function renderNav() {
+  if (!el('nav').dataset.built) {
   el('nav').innerHTML = TABS.map(([id, label, icon]) =>
     '<button class="tab ' + (UI.tab === id ? 'on' : '') + '" data-a="tab" data-v="' + id + '">' + svg(icon, 20) + '<span>' + label + '</span></button>'
   ).join('');
+  el('nav').dataset.built = '1';
+  }
+  [...el('nav').children].forEach(b => b.classList.toggle('on', b.dataset.v === UI.tab));
 }
 
 /* ---------- home ---------- */
@@ -1301,15 +1304,15 @@ function viewProducts() {
     const dem = G.stores.reduce((a, s) => a + demandAt(G, s, p.id), 0);
     const status = stock < 0.5 ? chip('نفد', 'bad') : (stock < dem ? chip('هيخلص النهاردة', 'warn') : chip('متوفر', 'good'));
     return [
-      '<div class="prow">',
+      '<div class="prow" data-row="' + p.id + '" data-name="' + p.name + '" data-cat="' + p.category + '">',
       '<div class="pinfo"><strong>' + p.name + '</strong><small>' + p.unit + ' · تكلفة ' + fmt(p.cost) + ' · سوق ' + fmt(p.marketPrice) + '</small></div>',
       '<div class="pprice"><input type="number" min="0" step="1" data-inp="price" data-pid="' + p.id + '" value="' + price + '"><span>ج.م</span></div>',
       '<div class="pnums">',
-      '<div><span>هامش</span><b>' + margin.toFixed(0) + '%</b></div>',
-      '<div><span>طلب متوقع/يوم</span><b>' + fmt1(dem) + '</b></div>',
-      '<div><span>مخزون</span><b>' + fmt(stock) + '</b></div>',
+      '<div><span>هامش</span><b class="v-margin">' + margin.toFixed(0) + '%</b></div>',
+      '<div><span>طلب متوقع/يوم</span><b class="v-demand">' + fmt1(dem) + '</b></div>',
+      '<div><span>مخزون</span><b class="v-stock">' + fmt(stock) + '</b></div>',
       '</div>',
-      '<div class="pflags">' + status + '<button class="mini" data-a="resetprice" data-pid="' + p.id + '">سعر السوق</button></div>',
+      '<div class="pflags"><span class="v-status">' + status + '</span><button class="mini" data-a="resetprice" data-pid="' + p.id + '">سعر السوق</button></div>',
       '</div>'
     ].join('');
   }).join('');
@@ -1319,8 +1322,37 @@ function viewProducts() {
     '<div class="catrow"><button class="cat ' + (UI.cat === 'all' ? 'on' : '') + '" data-a="cat" data-v="all">كل الفئات</button>' +
     CATS.map(c => '<button class="cat ' + (UI.cat === c.id ? 'on' : '') + '" data-a="cat" data-v="' + c.id + '">' + c.name + '</button>').join('') + '</div>',
     '</section>',
-    '<section class="card tight">' + (rows || '<p class="muted">مفيش منتجات مطابقة.</p>') + '</section>'
+    '<section class="card tight"><div id="pempty" class="muted" style="display:none">مفيش منتجات مطابقة.</div>' + (rows || '') + '</section>'
   ].join('');
+}
+
+function refreshProductRow(pid) {
+  const row = document.querySelector('.prow[data-row="' + pid + '"]');
+  const p = PROD[pid];
+  if (!row || !p) return;
+  const price = G.prices[pid] ?? p.marketPrice;
+  const margin = ((price - p.cost) / price) * 100;
+  const stock = G.stores.reduce((a, s) => a + invUnits(s, pid), 0);
+  const dem = G.stores.reduce((a, s) => a + demandAt(G, s, pid), 0);
+  const set = (cls, val) => { const n = row.querySelector(cls); if (n) n.textContent = val; };
+  set('.v-margin', margin.toFixed(0) + '%');
+  set('.v-demand', fmt1(dem));
+  set('.v-stock', fmt(stock));
+  const st = row.querySelector('.v-status');
+  if (st) st.innerHTML = stock < 0.5 ? chip('نفد', 'bad') : (stock < dem ? chip('هيخلص النهاردة', 'warn') : chip('متوفر', 'good'));
+}
+function filterProductRows() {
+  const q = (UI.search || '').trim();
+  let shown = 0;
+  document.querySelectorAll('.prow').forEach(row => {
+    const okCat = UI.cat === 'all' || row.dataset.cat === UI.cat;
+    const okQ = !q || row.dataset.name.includes(q);
+    const show = okCat && okQ;
+    row.style.display = show ? '' : 'none';
+    if (show) shown++;
+  });
+  const empty = document.getElementById('pempty');
+  if (empty) empty.style.display = shown ? 'none' : '';
 }
 
 /* ---------- suppliers ---------- */
@@ -1662,27 +1694,34 @@ function viewSettings() {
 }
 
 /* ---------- render ---------- */
+const VIEWS = { home: viewHome, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
+function renderView() {
+  el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
+}
+function renderSheet() {
+  el('sheetwrap').innerHTML = UI.cart ? cartSheet() : '';
+}
 function render() {
   renderHeader();
   renderNav();
-  const map = { home: viewHome, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
-  el('view').innerHTML = (map[UI.tab] || viewHome)();
-  const sheet = el('sheetwrap');
-  sheet.innerHTML = UI.cart ? cartSheet() : '';
+  renderView();
+  renderSheet();
   if (UI.modal) el('modalwrap').innerHTML = UI.modal; else el('modalwrap').innerHTML = '';
 }
+/* tab switches and cheap updates skip the header and the sheet */
+function renderTab() { renderNav(); renderView(); }
 
 /* ---------- actions ---------- */
 function act(a, ds) {
   const v = ds.v, i = ds.i;
   switch (a) {
-    case 'tab': UI.tab = v; G.settings.lastTab = v; render(); break;
-    case 'speed': G.speed = +v; render(); break;
-    case 'nextday': G.progress = 0; advanceDay(G); render(); break;
-    case 'cat': UI.cat = v; render(); break;
-    case 'resetprice': setPrice(G, ds.pid, PROD[ds.pid].marketPrice); render(); break;
+    case 'tab': UI.tab = v; G.settings.lastTab = v; renderTab(); break;
+    case 'speed': G.speed = +v; render(); if (G.speed > 0) startClock(); else stopClock(); break;
+    case 'nextday': G.progress = 0; advanceDay(G); render(); lastPct = -1; break;
+    case 'cat': UI.cat = v; [...document.querySelectorAll('[data-a="cat"]')].forEach(b => b.classList.toggle('on', b.dataset.v === v)); filterProductRows(); break;
+    case 'resetprice': setPrice(G, ds.pid, PROD[ds.pid].marketPrice); { const i = document.querySelector('input[data-inp="price"][data-pid="' + ds.pid + '"]'); if (i) i.value = G.prices[ds.pid]; refreshProductRow(ds.pid); } break;
     case 'opencart': UI.cart = { supId: v, storeId: G.stores[0].id, items: {}, cat: 'all' }; render(); break;
-    case 'cartcat': UI.cart.cat = v; render(); break;
+    case 'cartcat': UI.cart.cat = v; renderSheet(); break;
     case 'autofill': {
       const c = UI.cart, sup = SUP[c.supId], store = storeById(G, c.storeId);
       const room = Math.max(0, storeCap(store) - invTotal(store) - pendingUnitsFor(G, store.id));
@@ -1699,13 +1738,13 @@ function act(a, ds) {
       if (filled) toast('اتملت ' + filled + ' صنف · ' + unitsFilled + ' وحدة — عدّل الكميات لو عايز', 'good');
       else if (!need.length) toast('كل الأصناف في الفلتر ده مغطاة.', 'good');
       else toast('مساحة المخزن مش كفاية — وسّع الرفوف أو قلل كمية.', 'bad');
-      render(); break;
+      renderSheet(); break;
     }
     case 'cartq': {
       const pid = v, d = +ds.d;
       const cur = UI.cart.items[pid] || 0;
       UI.cart.items[pid] = Math.max(0, cur + d);
-      render(); break;
+      renderSheet(); break;
     }
     case 'placeorder': {
       const items = Object.entries(UI.cart.items).filter(([, q]) => q > 0).map(([pid, q]) => ({ productId: pid, qty: q }));
@@ -1773,15 +1812,15 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (!t.dataset || !t.dataset.inp) return;
   const kind = t.dataset.inp;
-  if (kind === 'price') { setPrice(G, t.dataset.pid, +t.value); render(); }
-  else if (kind === 'cartqty') { UI.cart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); render(); }
+  if (kind === 'price') { setPrice(G, t.dataset.pid, +t.value); refreshProductRow(t.dataset.pid); }
+  else if (kind === 'cartqty') { UI.cart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); renderSheet(); }
   else if (kind === 'cartstore') { UI.cart.storeId = t.value; render(); }
 
   else if (kind === 'jobqty') { /* read on start */ }
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset && t.dataset.inp === 'search') { UI.search = t.value; const v = el('view'); const pos = t.selectionStart; render(); const n = document.querySelector('input[data-inp="search"]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
+  if (t.dataset && t.dataset.inp === 'search') { UI.search = t.value; filterProductRows(); }
 });
 
 /* ---------- build check: tell the player when a newer build is live ---------- */
@@ -1808,23 +1847,35 @@ window.__checkUpdate = checkUpdate;
 
 /* ---------- clock ---------- */
 let last = performance.now();
+let rafId = null;
+let lastPct = -1, lastDay = -1;
 function loop(now) {
+  rafId = null;
   const dt = now - last; last = now;
-  if (G.speed > 0) {
-    G.progress += dt * G.speed;
-    let guard = 0;
-    while (G.progress >= CFG.dayMs && guard++ < 4) {
-      G.progress -= CFG.dayMs;
-      advanceDay(G);
-      render();
-    }
+  if (G.speed <= 0) return;
+  G.progress += dt * G.speed;
+  let guard = 0;
+  while (G.progress >= CFG.dayMs && guard++ < 4) {
+    G.progress -= CFG.dayMs;
+    advanceDay(G);
+    render();
+    lastPct = -1; lastDay = -1;
+  }
+  const pct = Math.min(100, Math.round(G.progress / CFG.dayMs * 100));
+  if (pct !== lastPct) {
     const bar = document.querySelector('.daybar i');
-    if (bar) bar.style.width = Math.min(100, Math.round(G.progress / CFG.dayMs * 100)) + '%';
+    if (bar) bar.style.width = pct + '%';
+    lastPct = pct;
+  }
+  if (G.day !== lastDay) {
     const d = document.querySelector('.kpis .stat strong');
     if (d) d.textContent = G.day;
+    lastDay = G.day;
   }
-  requestAnimationFrame(loop);
+  rafId = requestAnimationFrame(loop);
 }
+function startClock() { if (rafId === null) { last = performance.now(); rafId = requestAnimationFrame(loop); } }
+function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; } }
 
 /* ---------- boot ---------- */
 (function boot() {
@@ -1838,8 +1889,11 @@ function loop(now) {
   render();
   setTimeout(checkUpdate, 4000);
   setInterval(checkUpdate, 45000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
-  requestAnimationFrame(loop);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkUpdate();
+    if (document.hidden) stopClock(); else if (G.speed > 0) startClock();
+  });
+  if (G.speed > 0) startClock();
   window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, openBranch, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save };
 })();
 
