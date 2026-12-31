@@ -59,7 +59,7 @@ b{font-weight:700}
 /* nav */
 #nav{position:fixed;bottom:0;left:0;right:0;z-index:30;display:flex;gap:2px;overflow-x:auto;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:#ffffff;border-top:1px solid var(--border);scrollbar-width:none}
 #nav::-webkit-scrollbar{display:none}
-.tab{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:2px;background:none;border:0;padding:5px 7px;border-radius:11px;color:var(--muted);font-family:inherit;font-size:9.5px;cursor:pointer;min-width:56px}
+.tab{position:relative;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:2px;background:none;border:0;padding:5px 7px;border-radius:11px;color:var(--muted);font-family:inherit;font-size:9.5px;cursor:pointer;min-width:56px}
 .tab.on{background:var(--primary-soft);color:var(--primary)}
 .tab span{white-space:nowrap}
 
@@ -284,6 +284,18 @@ input[type=number]{-moz-appearance:textfield}
 .rawnote{flex:0 0 auto;font-size:10.5px;color:var(--muted);text-align:end;white-space:nowrap}
 .rawnote.bad{color:var(--bad)}
 
+.navbadge{display:none;position:absolute;top:2px;inset-inline-end:6px;min-width:15px;height:15px;padding:0 4px;border-radius:9px;background:var(--bad);color:#fff;font-size:9.5px;line-height:15px;text-align:center;font-weight:700}
+.navbadge.show{display:block}
+
+.factrow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 13px;margin-bottom:6px;font-family:inherit;text-align:start;cursor:pointer}
+.factrow.open{border-color:var(--primary);background:var(--primary-soft)}
+.factrow .fname{display:block;min-width:0}
+.factrow .fname b{display:block;font-size:13.5px;color:var(--ink);line-height:1.35}
+.factrow .fname small{display:block;color:var(--muted);font-size:11px;line-height:1.35;margin-top:1px}
+.factrow .farrow{font-size:22px;color:var(--primary);line-height:1;transition:transform .18s ease;transform:rotate(90deg)}
+.factrow.open .farrow{transform:rotate(-90deg)}
+.factdetail{margin-top:0;border-top-left-radius:0;border-top-right-radius:0}
+
 </style>
 </head>
 <body>
@@ -311,7 +323,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:29 · 4817fbbf';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 17:41 · f490c51c';
 
 const CFG = {
   dayMs: 60000,
@@ -791,28 +803,79 @@ function exportUnlocked(G) { return G.stage >= 2 || G.day >= EXPORT_MIN_DAY; }
 function avgRep(G) { return G.stores.reduce((a, s) => a + s.rep, 0) / Math.max(1, G.stores.length); }
 function exportStock(G, pid) { return G.stores.reduce((a, s) => a + invUnits(s, pid), 0); }
 
+/* finished goods sitting in his own factories, by product */
+function factoryProducts(G) {
+  const out = [];
+  G.factories.forEach((f, idx) => {
+    for (const rc of RECIPES) {
+      if (rc.factoryId !== f.type) continue;
+      if (!out.some(x => x.productId === rc.output)) out.push({ productId: rc.output, recipeId: rc.id, factoryIdx: idx, factoryType: f.type });
+    }
+  });
+  return out;
+}
+function factoryFinished(G, productId) {
+  let qty = 0; const parts = [];
+  G.factories.forEach((f, idx) => {
+    const lots = (f.finished || []).filter(b => RECIPE[b.recipeId] && RECIPE[b.recipeId].output === productId);
+    const q = lots.reduce((a, b) => a + b.qty, 0);
+    if (q > 0) parts.push({ idx, name: FACT[f.type] ? FACT[f.type].name.ar : 'مصنع', qty: q });
+    qty += q;
+  });
+  return { qty, parts };
+}
+function takeFactoryFinished(G, productId, want) {
+  let left = want;
+  G.factories.forEach(f => {
+    if (left <= 0) return;
+    const keep = [];
+    for (const b of (f.finished || [])) {
+      const isThis = RECIPE[b.recipeId] && RECIPE[b.recipeId].output === productId;
+      if (!isThis || left <= 0) { keep.push(b); continue; }
+      const take = Math.min(left, b.qty);
+      left -= take;
+      if (b.qty - take > 0) keep.push({ ...b, qty: b.qty - take });
+    }
+    f.finished = keep;
+  });
+  return want - left;
+}
+
 function makeExportOffer(G) {
-  const r = rngOf(G.seed ^ (G.day * 7919 + G.exports.offers.length * 104729 + 17));
+  G.exports.made = (G.exports.made || 0) + 1;
+  const r = rngOf(G.seed ^ (G.day * 7919 + G.exports.made * 104729 + 17));
   const pool = [];
   for (const c of EXPORT_COUNTRIES) {
     const w = 1 + (G.exports.repeat[c.id] || 0) * 0.6;
     for (let i = 0; i < Math.round(w * 3); i++) pool.push(c);
   }
   const country = pool[Math.floor(r() * pool.length)];
-  const unlocked = PRODUCTS.filter(p => !p.minStage || G.stage >= p.minStage);
-  const stocked = unlocked.filter(p => exportStock(G, p.id) >= 20);
-  const product = (stocked.length && r() < 0.75) ? stocked[Math.floor(r() * stocked.length)] : unlocked[Math.floor(r() * unlocked.length)];
-  const have = exportStock(G, product.id);
-  let qty;
-  if (have >= 10) qty = Math.max(15, Math.round((have * (0.7 + r() * 0.7)) / 5) * 5);
-  else qty = Math.max(10, Math.round(((30 + 18 * G.stores.length) * (0.7 + r() * 0.9)) / 5) * 5);
+  const made = factoryProducts(G);
+  if (!made.length) return null;
+  // prefer something he already has finished output of, and lean towards the valuable lines
+  const weighted = [];
+  for (const x of made) {
+    const price = PROD[x.productId] ? PROD[x.productId].marketPrice : 10;
+    const w = Math.max(1, Math.round(price / 25));
+    for (let i = 0; i < w; i++) weighted.push(x);
+  }
+  const withStock = weighted.filter(x => factoryFinished(G, x.productId).qty > 0);
+  const pick = (withStock.length && r() < 0.8) ? withStock[Math.floor(r() * withStock.length)] : weighted[Math.floor(r() * weighted.length)];
+  const product = PROD[pick.productId];
   const prem = clamp(1.28 + country.prem + r() * 0.12 + (G.exports.repeat[country.id] || 0) * 0.02, 1.3, 1.6);
   const unitPrice = Math.max(1, Math.round(product.marketPrice * prem));
+  const f = G.factories[pick.factoryIdx];
+  const cap = Math.max(1, factoryCapacity(f));
+  // size the order to his factory throughput and to his size
+  const byProduction = cap * (8 + r() * 6);
+  const bySize = (Math.max(50000, netWorth(G)) * (0.18 + r() * 0.14)) / unitPrice;
+  const feasible = cap * (20 + r() * 25);            // what he can actually make in 20-45 days
+  const qty = clamp(Math.round(Math.min(Math.max(byProduction, bySize), feasible) / 500) * 500, 2000, 40000);
   const shipCost = Math.round(qty * product.cost * 0.16 * country.shipF);
   return {
-    id: uid('ex'), countryId: country.id, productId: product.id, qty, unitPrice, shipCost,
-    transitDays: country.days, createdDay: G.day, expiresDay: G.day + 5,
-    deadlineDay: G.day + country.days + 2 + Math.floor(r() * 3), seen: false
+    id: uid('ex'), countryId: country.id, productId: product.id, factoryIdx: pick.factoryIdx, factoryType: pick.factoryType,
+    qty, unitPrice, shipCost, transitDays: country.days, createdDay: G.day,
+    expiresDay: G.day + 10, deadlineDay: G.day + country.days + 3 + Math.floor(r() * 4), seen: false
   };
 }
 
@@ -821,14 +884,16 @@ function maybeExportOffer(G) {
   const X = G.exports;
   X.offers = X.offers.filter(o => o.expiresDay >= G.day);
   if (!exportUnlocked(G)) return null;
+  if (!factoryProducts(G).length) return null;
   const maxOpen = 2 + Math.min(4, G.stores.length - 1);
   if (X.offers.length >= maxOpen) return null;
   const r = rngOf(G.seed ^ (G.day * 2654435761 + 99));
   const chance = clamp(0.35 + 0.06 * G.stores.length + avgRep(G) / 500, 0.35, 0.8);
   if (r() > chance) return null;
   const o = makeExportOffer(G);
+  if (!o) return null;
   X.offers.unshift(o);
-  notify(G, 'good', 'طلب تصدير جديد من ' + EXP(o.countryId).name + ': ' + o.qty + ' × ' + PROD[o.productId].name + ' بسعر ' + money(o.unitPrice) + ' للوحدة.');
+  notify(G, 'good', 'طلب تصدير جديد من ' + EXP(o.countryId).name + ': ' + fmt(o.qty) + ' × ' + PROD[o.productId].name + ' من ' + (FACT[o.factoryType] ? FACT[o.factoryType].name.ar : 'المصنع') + ' — ' + money(o.unitPrice) + ' للوحدة.');
   return o;
 }
 
@@ -837,23 +902,17 @@ function acceptExport(G, offerId) {
   const X = G.exports;
   const o = X.offers.find(x => x.id === offerId);
   if (!o) return { ok: false, error: 'العرض ده مش موجود.' };
-  const have = exportStock(G, o.productId);
-  if (have < o.qty) return { ok: false, error: 'مش كفاية بضاعة: عندك ' + fmt(have) + ' من ' + fmt(o.qty) + ' وحدة.' };
+  const have = factoryFinished(G, o.productId).qty;
+  if (have < o.qty) return { ok: false, error: 'مش كفاية إنتاج جاهز: عندك ' + fmt(have) + ' من ' + fmt(o.qty) + ' عبوة.' };
   if (G.cash < o.shipCost) return { ok: false, error: 'مش كفاية كاش للشحن (' + money(o.shipCost) + ').' };
-  let left = o.qty;
-  const order = G.stores.slice().sort((a, b) => invUnits(b, o.productId) - invUnits(a, o.productId));
-  for (const st of order) {
-    if (left <= 0) break;
-    const take = Math.min(left, Math.floor(invUnits(st, o.productId)));
-    if (take > 0) { takeFromStore(st, o.productId, take); left -= take; }
-  }
+  takeFactoryFinished(G, o.productId, o.qty);
   G.cash = Math.round((G.cash - o.shipCost) * 100) / 100;
   X.offers = X.offers.filter(x => x.id !== o.id);
   X.ships.unshift({
-    id: o.id, countryId: o.countryId, productId: o.productId, qty: o.qty, unitPrice: o.unitPrice,
+    id: o.id, countryId: o.countryId, productId: o.productId, factoryType: o.factoryType, qty: o.qty, unitPrice: o.unitPrice,
     shipCost: o.shipCost, acceptedDay: G.day, arriveDay: G.day + o.transitDays, deadlineDay: o.deadlineDay
   });
-  notify(G, 'info', 'اتفقنا على شحنة ' + o.qty + ' ' + PROD[o.productId].name + ' لـ' + EXP(o.countryId).name + ' — توصل يوم ' + (G.day + o.transitDays) + '.');
+  notify(G, 'info', 'اتفقنا على شحنة ' + fmt(o.qty) + ' ' + PROD[o.productId].name + ' لـ' + EXP(o.countryId).name + ' — توصل يوم ' + (G.day + o.transitDays) + '.');
   return { ok: true, arriveDay: G.day + o.transitDays, deadlineDay: o.deadlineDay, shipCost: o.shipCost };
 }
 
@@ -1583,8 +1642,7 @@ function buyFactory(G, type) {
 function upgradeFactory(G, idx) {
   const f = G.factories[idx];
   if (!f) return { ok: false, error: 'المصنع مش موجود.' };
-  if (f.level >= 3) return { ok: false, error: 'أقصى مستوى.' };
-  const cost = 8000 * (f.level + 1);
+  const cost = lineCost(f);
   if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية (' + money(cost) + ').' };
   G.cash -= cost;
   f.level++;
@@ -1633,24 +1691,27 @@ function sellFinished(G, idx, batchId) {
 const FACTORY_WAGE = 75;
 const LINE_COST = 7700;
 const QUALITY_COST = 18000;
+function maxWorkers(f) { return 4 + 2 * (f.level || 0); }
 function factoryCapacity(f) {
   const base = FACT[f.type] ? FACT[f.type].baseCapacity : 20;
-  return Math.round(base * (1 + 0.5 * f.level) * (1 + 0.15 * (f.workers || 0)) * (1 + 0.1 * (f.quality || 0)));
+  return Math.round(base * 10 * Math.pow(1.6, f.level || 0) * (1 + 0.15 * (f.workers || 0)) * (1 + 0.1 * (f.quality || 0)));
 }
 function setFactoryWorkers(G, idx, delta) {
   const f = G.factories[idx];
   if (!f) return { ok: false, error: 'المصنع مش موجود.' };
-  const next = clamp((f.workers || 0) + delta, 0, 4);
-  if (next === f.workers) return { ok: false, error: next === 0 ? 'مفيش عمال.' : 'وصلت للحد الأقصى (4).' };
+  const maxW = maxWorkers(f);
+  const next = clamp((f.workers || 0) + delta, 0, maxW);
+  if (next === f.workers) return { ok: false, error: next === 0 ? 'مفيش عمال.' : 'وصلت للحد الأقصى (' + maxW + ') — وسّع الخط عشان توظف أكتر.' };
   f.workers = next;
   save(G);
   return { ok: true, workers: next };
 }
+function lineCost(f) { return Math.round(LINE_COST * Math.pow(1.9, f.level || 0)); }
+function qualityCost(f) { return Math.round(QUALITY_COST * Math.pow(1.7, f.quality || 0)); }
 function expandLine(G, idx) {
   const f = G.factories[idx];
   if (!f) return { ok: false, error: 'المصنع مش موجود.' };
-  if (f.level >= 3) return { ok: false, error: 'خط الإنتاج في أقصى مستوى.' };
-  const cost = LINE_COST * (f.level + 1);
+  const cost = lineCost(f);
   if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية (' + money(cost) + ').' };
   G.cash -= cost;
   f.level++;
@@ -1660,12 +1721,12 @@ function expandLine(G, idx) {
 function improveQuality(G, idx) {
   const f = G.factories[idx];
   if (!f) return { ok: false, error: 'المصنع مش موجود.' };
-  if ((f.quality || 0) >= 3) return { ok: false, error: 'الجودة في أقصى مستوى (3/3).' };
-  if (G.cash < QUALITY_COST) return { ok: false, error: 'الكاش مش كفاية (' + money(QUALITY_COST) + ').' };
-  G.cash -= QUALITY_COST;
+  const qcost = qualityCost(f);
+  if (G.cash < qcost) return { ok: false, error: 'الكاش مش كفاية (' + money(qcost) + ').' };
+  G.cash -= qcost;
   f.quality = (f.quality || 0) + 1;
   save(G);
-  return { ok: true, quality: f.quality };
+  return { ok: true, quality: f.quality, cost: qcost };
 }
 function cancelJob(G, idx, jobId) {
   const f = G.factories[idx];
@@ -1748,6 +1809,7 @@ function load() {
     if (!G || !G.stores || !G.stores.length) return null;
     G.settings = G.settings || { autoRestock: false, tutorialDone: false, lastTab: 'home' };
     if (!G.exports) G.exports = newExports();
+    if (G.exports && G.exports.offers) G.exports.offers = G.exports.offers.filter(o => o.factoryType);
     if (!G.stats) G.stats = { totalOrders: 0, totalRevenue: 0, profitableDays: 0, stockoutDays: 0, totalWasteCost: 0, totalUnitsSold: 0, factoryUnits: 0, harvests: 0 };
     return G;
   } catch (e) { return null; }
@@ -1764,6 +1826,7 @@ const ICONS = {
   expansion: '<path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5"/><path d="M8 8l8 8"/>',
   farms: '<path d="M20 4c-8 0-14 4-14 10 0 3 2 5 5 5 6 0 9-7 9-15z"/><path d="M4 20c3-6 7-9 12-11"/>',
   factories: '<path d="M3 20V10l5 3V10l5 3V8l6 4v8z"/><path d="M6 20v-3h3v3"/>',
+  export: '<path d="M12 15V4"/><path d="M8 8l4-4 4 4"/><path d="M4 13v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6"/>',
   goals: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.4"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/>'
 };
@@ -1771,6 +1834,7 @@ const svg = (k, s) => '<svg viewBox="0 0 24 24" width="' + (s || 18) + '" height
 
 const TABS = [
   ['home', 'الرئيسية', 'home'],
+  ['export', 'التصدير', 'export'],
   ['products', 'المنتجات والأسعار', 'products'],
   ['suppliers', 'الموردون', 'suppliers'],
   ['inventory', 'المخزون', 'inventory'],
@@ -1784,7 +1848,7 @@ const TABS = [
 ];
 
 let G = load() || newGame();
-const UI = { tab: G.settings.lastTab || 'home', rawQty: {}, cart: null, deptCart: null, farmCrop: null, renaming: null, storeView: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
+const UI = { tab: G.settings.lastTab || 'home', openFacts: {}, rawQty: {}, cart: null, deptCart: null, farmCrop: null, renaming: null, storeView: null, pickGov: false, modal: null, search: '', cat: 'all', storeId: 'main', jobRecipe: null };
 
 /* ---------- tiny bits ---------- */
 const el = id => document.getElementById(id);
@@ -1839,11 +1903,18 @@ function renderHeader() {
 function renderNav() {
   if (!el('nav').dataset.built) {
   el('nav').innerHTML = TABS.map(([id, label, icon]) =>
-    '<button class="tab ' + (UI.tab === id ? 'on' : '') + '" data-a="tab" data-v="' + id + '">' + svg(icon, 20) + '<span>' + label + '</span></button>'
+    '<button class="tab ' + (UI.tab === id ? 'on' : '') + '" data-a="tab" data-v="' + id + '">' + svg(icon, 20) + '<span>' + label + '</span>' +
+    (id === 'export' ? '<span class="navbadge" data-badge="export"></span>' : '') + '</button>'
   ).join('');
   el('nav').dataset.built = '1';
   }
-  [...el('nav').children].forEach(b => b.classList.toggle('on', b.dataset.v === (UI.tab === 'export' ? 'home' : UI.tab)));
+  [...el('nav').children].forEach(b => b.classList.toggle('on', b.dataset.v === UI.tab));
+  const badge = el('nav').querySelector('[data-badge="export"]');
+  if (badge) {
+    const n = exportPending();
+    badge.textContent = n > 0 ? n : '';
+    badge.classList.toggle('show', n > 0);
+  }
   measureNav();
 }
 /* keep the page padding in step with the real nav height (safe-area aware) */
@@ -1907,11 +1978,6 @@ function viewHome() {
       '<button class="step ' + (done ? 'done' : '') + '" data-a="tab" data-v="' + tab + '"><span>' + label + '</span><b>' + (done ? 'تم' : 'روح') + '</b></button>'
     ).join('') + '</section>',
     '<section class="card"><h2>أحداث جارية</h2>' + (events || '<p class="muted">مفيش أحداث حالياً — السوق هادي.</p>') + '</section>',
-    '<section class="card"><div class="row-between"><h2>التصدير للخارج</h2>' + ((G.exports && G.exports.offers.some(o => !o.seen)) ? chip(G.exports.offers.length + ' طلب جديد', 'good') : '') + '</div>' +
-      (exportUnlocked(G) ? [
-        '<p class="muted small">' + ((G.exports && G.exports.offers.length) ? G.exports.offers.length + ' عرض مستني قرارك' : 'مفيش عروض جديدة دلوقتي — العروض بتيجي كل كام يوم') + ' · شحنات في الطريق: ' + ((G.exports && G.exports.ships.length) || 0) + ' · إيراد التصدير: ' + money((G.exports && G.exports.totalRevenue) || 0) + '</p>',
-        '<button class="btn sm" data-a="openexports">افتح طلبات التصدير' + ((G.exports && G.exports.offers.length) ? ' (' + G.exports.offers.length + ')' : '') + '</button>'
-      ].join('') : '<p class="muted small">بيتفتح في المرحلة الثانية — بعد ما توسّع لسوبرماركت.</p>') + '</section>',
     '<section class="card"><h2>طلبات في الطريق</h2>' + (orders || '<p class="muted">مفيش طلبات في الطريق.</p>') + '</section>',
     '<section class="card"><h2>آخر الأخبار</h2>' + (G.notifs.slice(0, 8).map(n =>
       '<div class="notif ' + n.kind + '"><span>يوم ' + n.day + '</span>' + n.text + '</div>').join('') || '<p class="muted">مفيش أخبار جديدة.</p>') + '</section>'
@@ -2437,6 +2503,12 @@ function viewFactories() {
     const valid = stored && recipes.some(r => r.id === stored) ? stored : (recipes[0] && recipes[0].id);
     const sel = valid;
     const selRecipe = RECIPE[sel];
+    const open = !!UI.openFacts[idx];
+    const ready = (f.finished || []).reduce((a, b) => a + b.qty, 0);
+    const row = '<button class="factrow ' + (open ? 'open' : '') + '" data-a="togglefact" data-idx="' + idx + '">' +
+      '<span class="fname"><b>' + def.name.ar + '</b><small>يصنع ' + recipes.map(r => r.name.ar).join('، ') + ' · مستوى ' + f.level + ' · جودة ' + (f.quality || 0) + ' · ' + fmt(factoryCapacity(f)) + '/يوم' + (ready ? ' · جاهز ' + fmt(ready) : '') + '</small></span>' +
+      '<span class="farrow">›</span></button>';
+    if (!open) return row;
     const jobs = f.jobs.map(j => {
       const rc = RECIPE[j.recipeId];
       const remaining = Math.max(0, Math.round(j.qty * (j.daysLeft / Math.max(1, j.days))));
@@ -2445,23 +2517,34 @@ function viewFactories() {
     }).join('');
     const batches = (f.finished || []).map(b => {
       const rc = RECIPE[b.recipeId];
-      return '<div class="finished"><div class="row-between"><strong>' + rc.name.ar + '</strong><span class="chip">' + b.qty + ' وحدة</span></div>' +
-        '<small>تكلفة ' + money(b.unitCost * b.qty) + ' · جودة ' + (b.quality || 0) + '/3</small>' +
+      return '<div class="finished"><div class="row-between"><strong>' + rc.name.ar + '</strong><span class="chip">' + fmt(b.qty) + ' وحدة</span></div>' +
+        '<small>تكلفة ' + money(b.unitCost * b.qty) + ' · جودة ' + (b.quality || 0) + '</small>' +
         '<div class="harvestrow">' +
         '<button class="btn sm primary" data-a="deliverjob" data-idx="' + idx + '" data-v="' + b.id + '">نقل للمتجر · ' + money(finishedValue(b, 'store')) + '</button>' +
         '<button class="btn sm" data-a="selljob" data-idx="' + idx + '" data-v="' + b.id + '">بيع جملة · ' + money(finishedValue(b, 'wholesale')) + '</button>' +
         '</div></div>';
     }).join('');
-    const perUnit = selRecipe ? Math.round(ts2(selRecipe) * 100) / 100 : 0;
-    return [
-      '<section class="card">',
-      '<div class="row-between"><h2>' + def.name.ar + '</h2>' + chip('مستوى ' + f.level + '/3') + '</div>',
+    const cap = factoryCapacity(f);
+    const perUnit = selRecipe ? Math.round((ts2(selRecipe) + (f.workers || 0) * FACTORY_WAGE / Math.max(1, cap)) * 100) / 100 : 0;
+    const qtyWanted = UI.jobQty && UI.jobQty[idx] || 25;
+    const estDays = Math.max(1, Math.ceil(qtyWanted / Math.max(1, cap)));
+    return row + [
+      '<section class="card factdetail">',
+      '<div class="row-between"><h2>' + def.name.ar + '</h2>' + chip('مستوى ' + f.level) + '</div>',
       '<p class="muted small">' + def.blurb.ar + '</p>',
-      '<p class="small">طاقة الإنتاج: <b>' + factoryCapacity(f) + ' وحدة/يوم</b> · جودة <b>' + (f.quality || 0) + '/3</b></p>',
-      '<div class="workerrow"><span>عمال المصنع <b>(' + (f.workers || 0) + '/4)</b> — ' + FACTORY_WAGE + ' ج.م/يوم</span>',
+      '<div class="grid2 tight">',
+      stat('طاقة الإنتاج/يوم', fmt(cap) + ' وحدة'),
+      stat('الجودة', f.quality || 0),
+      stat('عمال المصنع', (f.workers || 0) + ' من ' + maxWorkers(f)),
+      stat('إنتاج جاهز', fmt(ready) + ' وحدة'),
+      '</div>',
+      '<div class="workerrow"><span>عمال المصنع <b>(' + (f.workers || 0) + '/' + maxWorkers(f) + ')</b> · ' + FACTORY_WAGE + ' ج.م للعامل/يوم</span>',
       '<span class="stepper"><button data-a="factworker" data-idx="' + idx + '" data-d="-1">−</button><button data-a="factworker" data-idx="' + idx + '" data-d="1">+</button></span></div>',
-      '<button class="btn sm" data-a="expandline" data-idx="' + idx + '">توسيع خط الإنتاج · ' + fmt(LINE_COST * (f.level + 1)) + '</button>',
-      '<button class="btn sm ' + ((f.quality || 0) >= 3 ? 'off' : '') + '" data-a="quality" data-idx="' + idx + '">تحسين الجودة · ' + fmt(QUALITY_COST) + '</button>',
+      '<div class="rowgap">',
+      '<button class="btn sm" data-a="expandline" data-idx="' + idx + '">توسيع الخط · مستوى ' + (f.level + 1) + ' · ' + fmt(lineCost(f)) + '</button>',
+      '<button class="btn sm" data-a="quality" data-idx="' + idx + '">تحسين الجودة · ' + fmt(qualityCost(f)) + '</button>',
+      '</div>',
+      '<p class="muted small">كل مستوى خط بيزود الإنتاج، والتكلفة بتزيد مع كل مستوى.</p>',
       '<h3>طلب إنتاج جديد</h3>',
       '<div class="crops">' + recipes.map(r => {
         const locked = r.minLevel && f.level < r.minLevel;
@@ -2469,9 +2552,10 @@ function viewFactories() {
           ? '<button class="cat off" disabled title="محتاج مستوى ' + r.minLevel + '">' + r.name.ar + ' · محتاج مستوى ' + r.minLevel + '</button>'
           : '<button class="cat ' + (sel === r.id ? 'on' : '') + '" data-a="jobrecipe" data-idx="' + idx + '" data-v="' + r.id + '">' + r.name.ar + '</button>';
       }).join('') + '</div>',
-      selRecipe ? '<p class="muted small">لكل وحدة: ' + selRecipe.inputs.map(i => (Math.round(i.qty * 10) / 10) + ' ' + RAW[i.rawId].name.ar).join(' + ') + ' · تكلفة تقديرية ' + money(perUnit) + '</p>' : '',
-      '<div class="rowgap"><input type="number" min="1" class="qtyin" data-inp="jobqty" data-idx="' + idx + '" value="' + (UI.jobQty && UI.jobQty[idx] || 25) + '">',
+      selRecipe ? '<p class="muted small">لكل وحدة: ' + selRecipe.inputs.map(i => (Math.round(i.qty * 10) / 10) + ' ' + RAW[i.rawId].name.ar).join(' + ') + ' · تكلفة تقديرية ' + money(perUnit) + ' (شاملة أجر العمال)</p>' : '',
+      '<div class="rowgap"><input type="number" min="1" class="qtyin" data-inp="jobqty" data-idx="' + idx + '" value="' + qtyWanted + '">',
       '<button class="btn sm primary" data-a="startjob" data-idx="' + idx + '" data-v="' + sel + '">ابدأ الإنتاج</button></div>',
+      '<p class="muted small" data-est="' + idx + '">' + fmt(qtyWanted) + ' وحدة على طاقة ' + fmt(cap) + '/يوم يعني حوالي ' + estDays + ' يوم.</p>',
       '<h3>الإنتاج الجاهز</h3>',
       '<div class="row-between"><span class="muted small">بيع تلقائي بالجملة</span><button class="toggle ' + (f.autoSell ? 'on' : '') + '" data-a="autosell" data-idx="' + idx + '">' + (f.autoSell ? 'مفتوح' : 'مقفول') + '</button></div>',
       batches || '<p class="muted small">مفيش إنتاج جاهز — ابدأ طلب إنتاج.</p>',
@@ -2497,7 +2581,7 @@ function viewFactories() {
       '</div></div>';
   }).join('');
   return [
-    '<section class="card"><h1>المصانع</h1><p class="muted">حوّل المواد الخام لمنتجات — وانقلها لمتجرك أو بيعها بالجملة.</p></section>',
+    '<section class="card"><h1>المصانع</h1><p class="muted">دوس على أي مصنع يفتحلك تفاصيله، ودوس تاني يقفلها. حوّل المواد الخام لمنتجات — وانقلها لمتجرك، بيعها بالجملة، أو صدّرها.</p></section>',
     owned,
     '<section class="card"><h2>مصانع للبيع</h2>' + (buyable || '<p class="muted">عندك كل المصانع.</p>') + '</section>',
     '<section class="card"><div class="row-between"><h2>سوق المواد الخام</h2>' + chip('من غير حد أقصى', 'good') + '</div>' + rawMarket + '<p class="muted small" data-rawtotal>' + rawTotalText() + '</p></section>'
@@ -2568,33 +2652,36 @@ function viewSettings() {
 
 
 /* ---------- export orders ---------- */
+function exportPending() { return (G.exports && G.exports.offers) ? G.exports.offers.length : 0; }
 function markExportsSeen() { if (G.exports && G.exports.offers) G.exports.offers.forEach(o => { o.seen = true; }); }
 function viewExport() {
   const X = G.exports || newExports();
   markExportsSeen();
   const pending = X.offers.length;
+  const made = factoryProducts(G);
   const offers = X.offers.slice().sort((a, b) => a.expiresDay - b.expiresDay).map(o => {
     const c = EXP(o.countryId), p = PROD[o.productId];
-    const have = exportStock(G, o.productId);
-    const enough = have >= o.qty;
+    const fin = factoryFinished(G, o.productId);
+    const enough = fin.qty >= o.qty;
     const gross = o.qty * o.unitPrice;
     const profit = gross - o.shipCost - o.qty * p.cost;
+    const fname = FACT[o.factoryType] ? FACT[o.factoryType].name.ar : 'مصنعك';
     return [
       '<section class="card exportcard">',
-      '<div class="row-between"><div><h2>' + c.name + '</h2><small class="muted">' + p.name + ' · ' + fmt(o.qty) + ' ' + p.unit + '</small></div>' + chip('لحد يوم ' + o.expiresDay, 'warn') + '</div>',
+      '<div class="row-between"><div><h2>' + c.name + '</h2><small class="muted">' + fmt(o.qty) + ' عبوة × ' + p.name + '</small></div>' + chip('لحد يوم ' + o.expiresDay, 'warn') + '</div>',
+      '<p class="muted small">من مصنع: <b>' + fname + '</b>' + (fin.parts.length ? ' · جاهز عندك ' + fmt(fin.qty) + ' عبوة' : ' · لسه مفيش إنتاج جاهز') + '</p>',
       '<div class="grid2 tight">',
       stat('سعر الوحدة', money(o.unitPrice), 'good'),
-      stat('إجمالي البيع', money(gross)),
+      stat('إجمالي البيع', money(gross), 'good'),
       stat('الشحن', money(o.shipCost), 'bad'),
       stat('مدة الشحن', o.transitDays + ' يوم'),
       stat('آخر ميعاد للتسليم', 'يوم ' + o.deadlineDay),
-      stat('المتاح عندك', fmt(have) + (enough ? '' : ' · ناقص ' + fmt(o.qty - have)), enough ? 'good' : 'bad'),
+      stat('المطلوب / الجاهز', fmt(o.qty) + ' / ' + fmt(fin.qty), enough ? 'good' : 'bad'),
       '</div>',
       '<p class="muted small">ربح متوقع ' + money(profit) + ' · السعر المحلي ' + money(p.marketPrice) + ' يعني زيادة ' + Math.round((o.unitPrice / p.marketPrice - 1) * 100) + '٪.</p>',
-      '<div class="rowgap">' + (enough
-        ? '<button class="btn sm" data-a="acceptexport" data-v="' + o.id + '">اقبل الشحنة</button>'
-        : '<span class="chip bad">ناقص بضاعة</span><button class="btn sm" data-a="tab" data-v="inventory">روح للمخزون</button>') +
-      '<button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button></div>',
+      enough
+        ? '<div class="rowgap"><button class="btn sm" data-a="acceptexport" data-v="' + o.id + '">اقبل الشحنة</button><button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button></div>'
+        : '<div class="rowgap"><span class="chip bad">ناقص ' + fmt(o.qty - fin.qty) + ' عبوة</span><button class="btn sm" data-a="tab" data-v="factories">شغّل إنتاج في المصنع</button><button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button></div>',
       '</section>'
     ].join('');
   }).join('');
@@ -2609,21 +2696,22 @@ function viewExport() {
     return '<div class="warnrow"><strong>' + c.name + '</strong><span>' + fmt(d.qty) + ' ' + p.name + ' · ' + money(d.cash) + ' · ' + (d.onTime ? chip('في الميعاد', 'good') : chip('متأخرة', 'bad')) + '</span></div>';
   }).join('');
   return [
-    '<section class="card"><div class="row-between"><h1>طلبات التصدير</h1><button class="mini" data-a="tab" data-v="home">‹ رجوع</button></div>',
-    '<p class="muted small">عروض من بلاد برة: بضاعة من مخزنك بسعر أعلى، بتشحن وبتوصل بعد أيام. اللي بيوصل في الميعاد بيرفع السمعة وبيفتحلك عملاء متكررين.</p>',
+    '<section class="card"><div class="row-between"><h1>طلبات التصدير</h1>' + (pending ? chip(pending + ' مستنية', 'good') : '') + '</div>',
+    '<p class="muted small">عروض من بلاد برة على بضاعة مصانعك: بتحمّل من الإنتاج الجاهز في المصنع، بسعر أعلى من المحلي، وبتشحن وتوصل بعد أيام. اللي يوصل في الميعاد بيرفع السمعة وبيفتحلك عميل متكرر.</p>',
     '<div class="grid2 tight">',
     stat('عروض مستنية', pending),
     stat('شحنات في الطريق', X.ships.length),
     stat('إجمالي إيراد التصدير', money(X.totalRevenue), X.totalRevenue ? 'good' : ''),
     stat('صافي ربح التصدير', money(X.totalProfit), X.totalProfit >= 0 ? 'good' : 'bad'),
     '</div></section>',
-    pending ? offers : '<section class="card"><p class="muted">مفيش عروض جديدة دلوقتي. العروض بتوصل كل كام يوم — كل ما سمعتك ومتاجرك تكبر، العروض تزيد.</p></section>',
+    made.length ? '' : '<section class="card"><h2>لسه معندكش مصنع</h2><p class="muted small">التصدير بيعتمد على إنتاج مصانعك — اشترِ مصنع وابدأ الإنتاج عشان توصلك عروض تصدير.</p><button class="btn sm" data-a="tab" data-v="factories">روح للمصانع</button></section>',
+    (pending || !made.length) ? offers : '<section class="card"><p class="muted">مفيش عروض جديدة دلوقتي. العروض بتوصل كل كام يوم — وكل ما مصانعك تنتج أكتر، العروض تكبر.</p></section>',
     '<section class="card"><h2>شحنات في الطريق</h2>' + (ships || '<p class="muted">مفيش شحنات متحركة.</p>') + '</section>',
     done ? '<section class="card"><h2>آخر الشحنات اللي وصلت</h2>' + done + '</section>' : ''
   ].join('');
 }
 
-/* ---------- render ---------- */
+/* ---------- render ---------- *//* ---------- render ---------- */
 const VIEWS = { home: viewHome, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
 function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
@@ -2644,12 +2732,15 @@ function renderSheet() {
   }
 }
 function render() {
+  const y = window.scrollY;
   renderHeader();
   renderNav();
   renderView();
   renderSheet();
   if (UI.modal) el('modalwrap').innerHTML = UI.modal; else el('modalwrap').innerHTML = '';
+  if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
 }
+function renderKeep() { render(); }
 /* tab switches and cheap updates skip the header and the sheet */
 function renderTab() { renderNav(); renderView(); }
 
@@ -2787,8 +2878,9 @@ function act(a, ds) {
     case 'farmworker': { const r = hireFarmWorker(G); toast(r.ok ? 'تم توظيف عامل' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'buyfactory': { const r = buyFactory(G, v); toast(r.ok ? 'تم شراء المصنع' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'factworker': { const r = setFactoryWorkers(G, +ds.idx, +ds.d); if (!r.ok) toast(r.error, 'bad'); render(); break; }
-    case 'expandline': { const r = expandLine(G, +ds.idx); toast(r.ok ? 'تم توسيع خط الإنتاج' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
-    case 'quality': { const r = improveQuality(G, +ds.idx); toast(r.ok ? 'الجودة بقت ' + r.quality + '/3' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'togglefact': UI.openFacts[+ds.idx] = !UI.openFacts[+ds.idx]; renderKeep(); break;
+    case 'expandline': { const r = expandLine(G, +ds.idx); toast(r.ok ? 'تم توسيع خط الإنتاج — بقى مستوى ' + G.factories[+ds.idx].level : r.error, r.ok ? 'good' : 'bad'); render(); break; }
+    case 'quality': { const r = improveQuality(G, +ds.idx); toast(r.ok ? 'الجودة بقت ' + r.quality : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'canceljob': { const r = cancelJob(G, +ds.idx, v); toast(r.ok ? 'تم الإلغاء · رجع ' + money(r.refund) : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'autosell': { const r = toggleAutoSell(G, +ds.idx); toast(r.ok ? (r.autoSell ? 'البيع التلقائي مفتوح' : 'البيع التلقائي مقفول') : r.error, r.ok ? 'good' : 'bad'); render(); break; }
     case 'jobrecipe': {
@@ -2870,10 +2962,19 @@ document.addEventListener('change', e => {
   else if (kind === 'cartqty') { UI.cart.items[t.dataset.pid] = Math.max(0, Math.floor(+t.value || 0)); refreshCartTotals(); }
   else if (kind === 'cartstore') { UI.cart.storeId = t.value; render(); }
 
-  else if (kind === 'jobqty') { UI.jobQty = UI.jobQty || {}; UI.jobQty[t.dataset.idx] = Math.max(1, Math.floor(+t.value || 1)); }
+  else if (kind === 'jobqty') { UI.jobQty = UI.jobQty || {}; UI.jobQty[t.dataset.idx] = Math.max(1, Math.floor(+t.value || 1)); refreshJobEstimate(t.dataset.idx); }
 });
+function refreshJobEstimate(idx) {
+  const f = G.factories[idx];
+  if (!f) return;
+  const box = document.querySelector('[data-est="' + idx + '"]');
+  const qty = (UI.jobQty && UI.jobQty[idx]) || 25;
+  const cap = Math.max(1, factoryCapacity(f));
+  if (box) box.textContent = fmt(qty) + ' وحدة على طاقة ' + fmt(cap) + '/يوم يعني حوالي ' + Math.max(1, Math.ceil(qty / cap)) + ' يوم.';
+}
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.dataset && t.dataset.inp === 'jobqty') { UI.jobQty = UI.jobQty || {}; UI.jobQty[t.dataset.idx] = Math.max(1, Math.floor(+t.value || 1)); refreshJobEstimate(t.dataset.idx); return; }
   if (t.dataset && t.dataset.inp === 'search') { UI.search = t.value; filterProductRows(); }
 });
 
@@ -2951,7 +3052,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('resize', measureNav);
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
-  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
+  window.SOUQ = { G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
   Object.assign(window.SOUQ, { TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
