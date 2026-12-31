@@ -339,7 +339,7 @@ const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5}];
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 18:06 · 7af6b6cf';
+const BUILD = 'souq-empire v1.0 · rebuild · 31 Dec 18:58 · 63d07ea8';
 
 const CFG = {
   dayMs: 60000,
@@ -1897,7 +1897,7 @@ function startJob(G, idx, recipeId, qty) {
   if (rc.factoryId !== f.type) return { ok: false, error: 'الوصفة دي لمصنع تاني.' };
   qty = Math.floor(qty);
   if (!(qty > 0)) return { ok: false, error: 'حدد الكمية.' };
-  if (qty > 100000) return { ok: false, error: 'أقصى كمية للطلب الواحد 100,000 وحدة.' };
+  if (qty > 50000000) return { ok: false, error: 'أقصى كمية للطلب الواحد 50,000,000 وحدة — قسمها على أكتر من طلب.' };
   let rawCost = 0;
   for (const inp of rc.inputs) {
     const have = G.rawStock[inp.rawId] || 0;
@@ -2222,7 +2222,7 @@ function deptSheet() {
     const q = c.items[a.id] || 0;
     return '<div class="cartrow"><div><strong>' + a.name + '</strong><small>' + money(a.cost) + ' · بيع ' + money(a.price) + ' · مساحة ' + a.space + ' · عندك ' + fmt(deptQty(store, a.id)) +
       ' · <span class="line-total" data-pid="' + a.id + '">' + fmt(q * a.cost) + '</span> ج.م</small></div>' +
-      '<div class="stepper"><button data-a="deptq" data-v="' + a.id + '" data-d="-1">−</button><input type="number" min="0" data-inp="deptqty" data-pid="' + a.id + '" value="' + q + '"><button data-a="deptq" data-v="' + a.id + '" data-d="1">+</button></div></div>';
+      '<div class="stepper"><button data-a="deptq" data-v="' + a.id + '" data-d="-1">−</button><input type="text" inputmode="numeric" autocomplete="off" data-inp="deptqty" data-pid="' + a.id + '" value="' + q + '"><button data-a="deptq" data-v="' + a.id + '" data-d="1">+</button></div></div>';
   }).join('');
   return [
     '<div class="sheet" data-a="sheetbg">',
@@ -2321,7 +2321,7 @@ function cartSheet() {
     return '<div class="cartrow"><div><strong>' + p.name + '</strong><small>' + fmt(unitCostFor(G, sup.id, p.id)) + ' ج.م · متاح ' + fmt(invUnits(store, p.id)) +
       (short > 0 ? ' · <b class="warn">ناقص ' + fmt(short) + '</b>' : ' · <b class="good">مغطى</b>') +
       ' · <span class="line-total" data-pid="' + p.id + '">' + fmt(q * unitCostFor(G, sup.id, p.id)) + '</span> ج.م</small></div>' +
-      '<div class="stepper"><button data-a="cartq" data-v="' + p.id + '" data-d="-1">−</button><input type="number" min="0" data-inp="cartqty" data-pid="' + p.id + '" value="' + q + '"><button data-a="cartq" data-v="' + p.id + '" data-d="1">+</button></div></div>';
+      '<div class="stepper"><button data-a="cartq" data-v="' + p.id + '" data-d="-1">−</button><input type="text" inputmode="numeric" autocomplete="off" data-inp="cartqty" data-pid="' + p.id + '" value="' + q + '"><button data-a="cartq" data-v="' + p.id + '" data-d="1">+</button></div></div>';
   }).join('');
   return [
     '<div class="sheet" data-a="sheetbg">',
@@ -2692,7 +2692,7 @@ function viewFactories() {
           : '<button class="cat ' + (sel === r.id ? 'on' : '') + '" data-a="jobrecipe" data-idx="' + idx + '" data-v="' + r.id + '">' + r.name.ar + '</button>';
       }).join('') + '</div>',
       selRecipe ? '<p class="muted small">لكل وحدة: ' + selRecipe.inputs.map(i => (Math.round(i.qty * 10) / 10) + ' ' + RAW[i.rawId].name.ar).join(' + ') + ' · تكلفة تقديرية ' + money(perUnit) + ' (شاملة أجر العمال)</p>' : '',
-      '<div class="rowgap"><input type="number" min="1" class="qtyin" data-inp="jobqty" data-idx="' + idx + '" value="' + qtyWanted + '">',
+      '<div class="rowgap"><input type="text" inputmode="numeric" autocomplete="off" class="qtyin" data-inp="jobqty" data-idx="' + idx + '" value="' + qtyWanted + '">',
       '<button class="btn sm primary" data-a="startjob" data-idx="' + idx + '" data-v="' + sel + '">ابدأ الإنتاج</button></div>',
       '<p class="muted small" data-est="' + idx + '">' + fmt(qtyWanted) + ' وحدة على طاقة ' + fmt(cap) + '/يوم يعني حوالي ' + estDays + ' يوم.</p>',
       '<h3>الإنتاج الجاهز</h3>',
@@ -2711,7 +2711,7 @@ function viewFactories() {
     return '<div class="cartrow rawrow">' +
       '<div class="rawhead">' +
         '<div class="rawinfo"><strong>' + r.name.ar + '</strong><small>' + r.price + ' ج.م للوحدة · عندك <span data-have="' + r.id + '">' + fmt1(G.rawStock[r.id] || 0) + '</span></small></div>' +
-        '<div class="qbuy"><input type="number" min="1" step="1" inputmode="numeric" data-inp="rawqty" data-rid="' + r.id + '" value="' + q + '">' +
+        '<div class="qbuy"><input type="text" inputmode="numeric" autocomplete="off" data-inp="rawqty" data-rid="' + r.id + '" value="' + q + '">' +
         '<button class="btn sm" data-a="buyraw" data-v="' + r.id + '" data-buy="' + r.id + '">' + rawBuyLabel(r.id, q) + '</button></div>' +
       '</div>' +
       '<div class="rawfoot">' +
@@ -3072,7 +3072,7 @@ function act(a, ds) {
       if (!(typed > 0)) { toast('اكتب كمية الإنتاج الأول.', 'bad'); break; }
       UI.jobQty = UI.jobQty || {}; UI.jobQty[fi] = typed;
       const r = startJob(G, fi, v, typed);
-      toast(r.ok ? 'بدأ إنتاج ' + typed + ' وحدة — ' + r.days + ' يوم' : r.error, r.ok ? 'good' : 'bad');
+      toast(r.ok ? 'بدأ إنتاج ' + fmt(typed) + ' وحدة — ' + r.days + ' يوم' : r.error, r.ok ? 'good' : 'bad');
       render(); break;
     }
     case 'rawset': { const q = Math.max(1, Math.floor(+ds.q || 10)); UI.rawQty[v] = q;
@@ -3110,9 +3110,21 @@ document.addEventListener('click', e => {
   e.preventDefault();
   act(a, { v: t.getAttribute('data-v'), d: t.getAttribute('data-d'), i: t.getAttribute('data-i'), idx: t.getAttribute('data-idx'), pid: t.getAttribute('data-pid'), store: t.getAttribute('data-store'), q: t.getAttribute('data-q') });
 });
+function cleanQtyInput(el) {
+  const raw = el.value;
+  const digitsBefore = raw.slice(0, el.selectionStart == null ? raw.length : el.selectionStart).replace(/[^0-9]/g, '').length;
+  const cleaned = raw.replace(/[^0-9]/g, '');
+  if (cleaned !== raw) {
+    el.value = cleaned;
+    const pos = Math.min(cleaned.length, digitsBefore);
+    try { el.setSelectionRange(pos, pos); } catch (e) {}
+  }
+  return cleaned;
+}
 document.addEventListener('input', e => {
   const t = e.target;
   if (!t.dataset || !t.dataset.inp) return;
+  if (t.dataset.inp === 'jobqty' || t.dataset.inp === 'cartqty' || t.dataset.inp === 'deptqty' || t.dataset.inp === 'rawqty') cleanQtyInput(t);
   if (t.dataset.inp === 'rawqty') {
     const q = Math.max(1, Math.floor(+t.value || 0));
     UI.rawQty[t.dataset.rid] = q;
