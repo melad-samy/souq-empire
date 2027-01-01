@@ -680,8 +680,131 @@ function laneOf(G, countryId) {
   };
 }
 
+/* ================= people: executives with real bonuses ================= */
+const EXECS = [
+  { id: 'ceo', name: 'المدير التنفيذي', role: 'CEO', salary: 900, kind: 'demand', val: 0.06, note: '+6% طلب في كل المتاجر' },
+  { id: 'coo', name: 'مدير التشغيل', role: 'COO', salary: 850, kind: 'capacity', val: 0.10, note: '+10% طاقة المصانع' },
+  { id: 'cfo', name: 'المدير المالي', role: 'CFO', salary: 800, kind: 'rate', val: 0.25, note: '-25% فوايد القرض و-3% تكلفة شراء' },
+  { id: 'cmo', name: 'مدير التسويق', role: 'CMO', salary: 800, kind: 'awareness', val: 0.10, note: '+10% نمو وعي البراند يوميًا' },
+  { id: 'cto', name: 'مدير التقنية', role: 'CTO', salary: 750, kind: 'cost', val: 0.03, note: '-3% تكلفة خام وإنتاج' },
+  { id: 'hr', name: 'مدير الموارد البشرية', role: 'HR', salary: 700, kind: 'wage', val: 0.12, note: '-12% على أجور الموظفين' }
+];
+const EXEC = Object.fromEntries(EXECS.map(e => [e.id, e]));
+function execsOf(G) { return G.execs || (G.execs = {}); }
+function hasExec(G, id) { return !!execsOf(G)[id]; }
+function execBonus(G, kind) {
+  let v = 0;
+  for (const e of EXECS) {
+    const h = execsOf(G)[e.id];
+    if (!h) continue;
+    if (e.kind === kind) v += e.val * (1 + 0.15 * ((h.level || 1) - 1));
+    if (e.id === 'cfo' && kind === 'cost') v += 0.03;
+  }
+  return Math.round(v * 1000) / 1000;
+}
+function hireExec(G, id) {
+  const e = EXEC[id];
+  if (!e) return { ok: false, error: 'الوظيفة دي مش موجودة.' };
+  if (hasExec(G, id)) return { ok: false, error: 'الوظيفة دي معمولة بالفعل.' };
+  const sign = Math.round(e.salary * 6);
+  if (G.cash < sign) return { ok: false, error: 'التعاقد محتاج ' + money(sign) + ' (شهر مقدم).' };
+  G.cash = Math.round((G.cash - sign) * 100) / 100;
+  ledger(G, 'op', sign, 'تعاقد ' + e.name);
+  execsOf(G)[id] = { level: 1, hiredDay: G.day };
+  syncCapacity(G);
+  notify(G, 'good', 'اتعيّن ' + e.name + ' — ' + e.note + '.');
+  save(G);
+  return { ok: true, cost: sign };
+}
+function fireExec(G, id) {
+  const e = EXEC[id];
+  if (!hasExec(G, id)) return { ok: false, error: 'مفيش حد في الوظيفة دي.' };
+  delete execsOf(G)[id];
+  syncCapacity(G);
+  notify(G, 'warn', 'استغنيت عن ' + e.name + '.');
+  save(G);
+  return { ok: true };
+}
+function promoteExec(G, id) {
+  const e = EXEC[id], h = execsOf(G)[id];
+  if (!h) return { ok: false, error: 'عيّن حد الأول.' };
+  if ((h.level || 1) >= 5) return { ok: false, error: 'وصل لأعلى مستوى.' };
+  const cost = Math.round(e.salary * 4 * (h.level || 1));
+  if (G.cash < cost) return { ok: false, error: 'الترقية محتاجة ' + money(cost) + '.' };
+  G.cash -= cost;
+  ledger(G, 'op', cost, 'ترقية ' + e.name);
+  h.level = (h.level || 1) + 1;
+  save(G);
+  return { ok: true, cost, level: h.level };
+}
+function execPayroll(G) {
+  return EXECS.reduce((a, e) => a + (hasExec(G, e.id) ? e.salary * (execsOf(G)[e.id].level || 1) : 0), 0);
+}
+
+/* ================= brand, awareness and campaigns ================= */
+const POSITIONS = [
+  { id: 'budget', name: 'اقتصادي', price: 0.92, demand: 1.16, note: 'أرخص من السوق — حركة أعلى وهامش أقل' },
+  { id: 'standard', name: 'عادي', price: 1, demand: 1, note: 'سعر السوق بالظبط' },
+  { id: 'premium', name: 'مميز', price: 1.12, demand: 0.96, note: 'أغلى 12% — زباين أقل شوية وربح أعلى' },
+  { id: 'luxury', name: 'فاخر', price: 1.28, demand: 0.86, note: 'أغلى 28% — حصة أصغر وربح كبير للوحدة' }
+];
+const POS = Object.fromEntries(POSITIONS.map(p => [p.id, p]));
+const CAMPAIGNS = [
+  { id: 'flyers', name: 'منشورات وأكياس', cost: 8000, days: 7, boost: 1.6, note: 'الأرخص — وعي بسيط لمدة أسبوع' },
+  { id: 'radio', name: 'راديو ومحلي', cost: 22000, days: 10, boost: 3.2, note: 'وصول أوسع للمحافظة' },
+  { id: 'tv', name: 'تلفزيون وسوشيال', cost: 60000, days: 14, boost: 6.0, note: 'حملة كبيرة — وعي عالي وسريع' }
+];
+const CAMP = Object.fromEntries(CAMPAIGNS.map(c => [c.id, c]));
+
+function brandOf(G) { return G.brand || (G.brand = { name: 'إمبراطورية السوق', pos: 'standard', awareness: 0, loyalty: 0 }); }
+function setPositioning(G, pos) {
+  if (!POS[pos]) return { ok: false, error: 'تمركز غير معروف.' };
+  brandOf(G).pos = pos;
+  save(G);
+  return { ok: true };
+}
+function renameBrand(G, name) {
+  const clean = String(name || '').trim().slice(0, 40);
+  if (!clean) return { ok: false, error: 'اكتب اسم للبراند.' };
+  brandOf(G).name = clean;
+  save(G);
+  return { ok: true };
+}
+function launchCampaign(G, kind) {
+  const c = CAMP[kind];
+  if (!c) return { ok: false, error: 'الحملة دي مش موجودة.' };
+  if (G.cash < c.cost) return { ok: false, error: 'الحملة محتاجة ' + money(c.cost) + '.' };
+  G.cash = Math.round((G.cash - c.cost) * 100) / 100;
+  ledger(G, 'op', c.cost, 'حملة ' + c.name);
+  G.campaigns = G.campaigns || [];
+  G.campaigns.push({ id: uid('cmp'), kind, startDay: G.day, endDay: G.day + c.days, cost: c.cost });
+  notify(G, 'good', 'حملة «' + c.name + '» بدأت — ' + c.days + ' يوم.');
+  save(G);
+  return { ok: true, cost: c.cost };
+}
+/* awareness drifts up with live campaigns (and the CMO), down on its own */
+function stepBrand(G) {
+  const b = brandOf(G);
+  G.campaigns = (G.campaigns || []).filter(c => c.endDay >= G.day);
+  let gain = 0;
+  for (const c of G.campaigns) { const d = CAMP[c.kind]; if (d) gain += d.boost; }
+  if (hasExec(G, 'cmo')) gain *= (1 + execBonus(G, 'awareness'));
+  b.awareness = Math.round(clamp(b.awareness * 0.985 + gain, 0, 100) * 10) / 10;
+  b.loyalty = Math.round(clamp(b.loyalty * 0.99 + (G.loyalty || 0) * 0.4, 0, 100) * 10) / 10;
+  return b;
+}
+function brandDemand(G) {
+  const b = brandOf(G);
+  const p = POS[b.pos] || POS.standard;
+  return Math.round((1 + b.awareness / 100 * 0.35) * p.demand * 1000) / 1000;
+}
+function brandPriceMult(G) {
+  const b = brandOf(G);
+  return (POS[b.pos] || POS.standard).price;
+}
+
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 23:04 · 6817cf46';
+const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 23:07 · 4889725c';
 
 const CFG = {
   dayMs: 60000,
@@ -891,6 +1014,9 @@ function newGame() {
     competitorIndex: 1,
     macro: newMacro(),
     logistics: newLogistics(),
+    execs: {},
+    brand: { name: 'إمبراطورية السوق', pos: 'standard', awareness: 0, loyalty: 0 },
+    campaigns: [],
     strategy: {},
     ledger: [],
     history: [],
@@ -1018,6 +1144,7 @@ const invTotal = s => Object.values(s.inv).reduce((a, lots) => a + lots.reduce((
 const invValue = s => Object.values(s.inv).reduce((a, lots) => a + lots.reduce((b, l) => b + l.qty * l.unitCost, 0), 0);
 const rawValue = G => Object.entries(G.rawStock || {}).reduce((a, [k, v]) => a + v * ((G.rawCost || {})[k] ?? (RAW[k] ? RAW[k].price : 0)), 0);
 const payroll = s => s.staff.reduce((a, x) => a + x.salary, 0);
+const payrollFor = (G, s) => Math.round(payroll(s) * (1 - execBonus(G, 'wage')) * 100) / 100;
 const pendingUnits = G => G.orders.filter(o => !o.received).reduce((a, o) => a + o.items.reduce((b, i) => b + i.qty, 0), 0);
 function storeById(G, id) {
   if (!id) return G.stores[0];
@@ -1047,7 +1174,7 @@ function unitCostFor(G, supId, pid) {
   if (!s || !p) return 0;
   const ef = eventFactors(G);
   const deal = (G.deals && G.deals[supId]) ? 0.95 : 1;
-  return Math.round(p.cost * s.priceMult * ef.priceMult * deal * 100) / 100;
+  return Math.round(p.cost * s.priceMult * ef.priceMult * deal * (1 - execBonus(G, 'cost')) * 100) / 100;
 }
 function supplierFee(G, supId) {
   const s = SUP[supId];
@@ -1079,7 +1206,7 @@ function demandAt(G, store, pid, priceOverride) {
   const taste = loves.includes(p.category) ? 1.15 : (weak.includes(p.category) ? 0.9 : 1);
   const comp = store.comp || 1;
   const traffic = store.isMain ? 1 : tierOf(store).traffic;
-  const macro = macroDemand(G) * strategyDemand(G, pid);
+  const macro = macroDemand(G) * strategyDemand(G, pid) * brandDemand(G) * (1 + execBonus(G, 'demand'));
   return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt * taste / comp * traffic * macro);
 }
 
@@ -1582,7 +1709,7 @@ function advanceDay(G) {
     // fixed costs
     line.rent = store.rent;
     line.utilities = store.open ? store.util : 0;
-    line.salaries = store.open ? payroll(store) : 0;
+    line.salaries = store.open ? payrollFor(G, store) : 0;
     line.handling = Math.round(line.unitsSold * CFG.handlingPerUnit * 100) / 100;
     line.net = line.revenue - line.cogs - line.waste - line.rent - line.utilities - line.salaries - line.handling;
     store.lastNet = Math.round(line.net);
@@ -1621,6 +1748,12 @@ function advanceDay(G) {
     rep.other += wages;
   }
 
+  // brand awareness drift + executive payroll
+  syncCapacity(G);
+  stepBrand(G);
+  const execPay = execPayroll(G);
+  if (execPay) { G.cash -= execPay; rep.other += execPay; rep.execPay = execPay; }
+
   // logistics: warehouse rent + fleet fuel
   const logi = logisticsDaily(G);
   if (logi.total) { G.cash -= logi.total; rep.other += logi.total; rep.logistics = logi.total; }
@@ -1628,7 +1761,7 @@ function advanceDay(G) {
   // loan
   if (G.loan) {
     const pay = Math.min(G.loan.daily, G.loan.balance);
-    const interest = Math.min(pay, G.loan.balance * 0.0025);
+    const interest = Math.min(pay, G.loan.balance * 0.0025 * (1 - execBonus(G, 'rate')));
     G.cash -= pay;
     G.loan.balance = Math.round((G.loan.balance - pay) * 100) / 100;
     G.loan.daysLeft = Math.max(0, G.loan.daysLeft - 1);
@@ -2296,9 +2429,18 @@ function jobEta(f, job) {
   const cap = Math.max(1, factoryCapacity(f));
   return Math.max(0, Math.ceil(jobRemaining(f, job) / cap));
 }
-function factoryCapacity(f) {
+function factoryCapacityRaw(f) {
   const base = FACT[f.type] ? FACT[f.type].baseCapacity : 20;
   return Math.round(base * 10 * Math.pow(1.6, f.level || 0) * (1 + 0.15 * (f.workers || 0)) * (1 + 0.1 * (f.quality || 0)));
+}
+/* capacity as the game uses it: raw line capacity times the COO's bonus */
+function factoryCapacity(f) {
+  return Math.round(factoryCapacityRaw(f) * (f._capMult || 1));
+}
+function syncCapacity(G) {
+  const m = 1 + execBonus(G, 'capacity');
+  (G.factories || []).forEach(f => { f._capMult = m; });
+  return m;
 }
 function setFactoryWorkers(G, idx, delta) {
   const f = G.factories[idx];
@@ -2422,6 +2564,9 @@ function load() {
     if (G.exports && G.exports.offers) G.exports.offers = G.exports.offers.filter(o => o.factoryType);
     if (!G.macro) G.macro = newMacro();
     if (!G.logistics) G.logistics = newLogistics();
+    if (!G.execs) G.execs = {};
+    if (!G.brand) G.brand = { name: 'إمبراطورية السوق', pos: 'standard', awareness: 0, loyalty: 0 };
+    if (!G.campaigns) G.campaigns = [];
     if (!G.strategy) G.strategy = {};
     if (!G.ledger) G.ledger = [];
     if (!G.prices) G.prices = {};
@@ -2455,6 +2600,7 @@ const TABS = [
   ['suppliers', 'الموردون', 'suppliers'],
   ['inventory', 'المخزون', 'inventory'],
   ['store', 'المتاجر والموظفون', 'store'],
+  ['hr', 'الفريق والبراند', 'store'],
   ['economy', 'الاقتصاد', 'finance'],
   ['finance', 'البنك والتقارير', 'finance'],
   ['expansion', 'التوسّع', 'expansion'],
@@ -2998,6 +3144,54 @@ function viewStore() {
 /* ---------- finance (FIX 4) ---------- *//* ---------- finance (FIX 4) ---------- */
 
 
+
+
+/* ---------- team & brand ---------- */
+function viewHR() {
+  const b = brandOf(G);
+  const pos = POS[b.pos] || POS.standard;
+  const pay = execPayroll(G);
+  const execRows = EXECS.map(e => {
+    const h = execsOf(G)[e.id];
+    return '<div class="execrow"><div class="row-between"><strong>' + e.name + ' <small class="muted">(' + e.role + ')</small></strong>' +
+      (h ? chip('مستوى ' + (h.level || 1), 'good') : chip('فاضي', 'warn')) + '</div>' +
+      '<small class="muted">' + e.note + ' · ' + money(e.salary * ((h && h.level) || 1)) + '/يوم</small>' +
+      '<div class="rowgap">' +
+      (h
+        ? '<button class="btn sm" data-a="promoteexec" data-v="' + e.id + '">ترقية · ' + fmt(e.salary * 4 * (h.level || 1)) + '</button><button class="btn sm bad" data-a="fireexec" data-v="' + e.id + '">استغناء</button>'
+        : '<button class="btn sm primary" data-a="hireexec" data-v="' + e.id + '">تعيين · مقدم ' + fmt(e.salary * 6) + '</button>') +
+      '</div></div>';
+  }).join('');
+  const camps = (G.campaigns || []).filter(c => c.endDay >= G.day).map(c => {
+    const d = CAMP[c.kind];
+    return '<div class="warnrow"><strong>' + (d ? d.name : 'حملة') + '</strong><span>باقي ' + Math.max(0, c.endDay - G.day) + ' يوم · ' + money(c.cost) + '</span></div>';
+  }).join('');
+  return [
+    '<section class="card"><h1>الفريق والبراند</h1><p class="muted">التنفيذيين بيدّوا بونص حقيقي على الطلب والطاقة والتكلفة، والبراند بيحدد سعرك وحركة السوق.</p></section>',
+    '<section class="card"><h2>الإدارة التنفيذية</h2>' + execRows,
+    '<p class="muted small">إجمالي مرتبات التنفيذيين ' + money(pay) + ' في اليوم' + (pay ? ' — بتتخصم كل يوم مع المصروفات.' : '.') + '</p></section>',
+    '<section class="card"><h2>البراند</h2>',
+    '<div class="row-between"><span class="muted small">اسم البراند</span></div>',
+    '<div class="rowgap"><input type="text" class="qtyin" data-inp="brandname" value="' + (b.name || '') + '" maxlength="40"><button class="btn sm" data-a="savebrand">حفظ الاسم</button></div>',
+    '<div class="ecochips" style="margin-top:8px">' + POSITIONS.map(x =>
+      '<button class="echip ' + (b.pos === x.id ? 'on' : '') + '" data-a="setpos" data-v="' + x.id + '">' + x.name + '</button>').join('') + '</div>',
+    '<p class="muted small">' + pos.note + ' · تأثير الطلب ×' + pos.demand + ' · تأثير السعر ×' + pos.price + '</p>',
+    '<div class="grid2 tight">',
+    stat('وعي بالبراند', fmt1(b.awareness) + ' من 100'),
+    stat('ولاء العملاء', fmt1(b.loyalty) + ' من 100'),
+    stat('تأثير الوعي على الطلب', '×' + fmt1(brandDemand(G))),
+    stat('حملات شغالة', (G.campaigns || []).filter(c => c.endDay >= G.day).length),
+    '</div>',
+    '<div class="progbar"><span style="width:' + Math.min(100, b.awareness) + '%"></span></div>',
+    '</section>',
+    '<section class="card"><h2>حملات إعلانية</h2>',
+    CAMPAIGNS.map(c => '<div class="execrow"><div class="row-between"><strong>' + c.name + '</strong><span class="chip">' + money(c.cost) + '</span></div>' +
+      '<small class="muted">' + c.note + ' · ' + c.days + ' يوم · +' + c.boost + ' وعي/يوم</small>' +
+      '<div class="rowgap"><button class="btn sm primary" data-a="campaign" data-v="' + c.id + '">أطلق الحملة</button></div></div>').join(''),
+    camps ? '<h3>شغّالة دلوقتي</h3>' + camps : '',
+    '<p class="muted small">الوعي بينزل لوحده 1.5% كل يوم، فالحملات محتاجة تتكرر. الوعي بيرفع الطلب لحد +35%.</p></section>'
+  ].join('');
+}
 
 /* ---------- logistics ---------- */
 function viewLogistics() {
@@ -3624,7 +3818,7 @@ function viewExport() {
 }
 
 /* ---------- render ---------- *//* ---------- render ---------- */
-const VIEWS = { home: viewHome, dash: viewDash, logistics: viewLogistics, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
+const VIEWS = { home: viewHome, dash: viewDash, hr: viewHR, logistics: viewLogistics, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
 function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
@@ -3663,6 +3857,12 @@ function act(a, ds) {
     case 'tab': UI.tab = v; G.settings.lastTab = v; if (v !== 'store') UI.storeView = null; if (v === 'export') markExportsSeen(); renderTab(); break;
     case 'speed': G.speed = +v; render(); if (G.speed > 0) startClock(); else stopClock(); break;
     case 'nextday': G.progress = 0; advanceDay(G); render(); lastPct = -1; break;
+    case 'hireexec': { const r = hireExec(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('اتعيّن', 'good'); render(); break; }
+    case 'fireexec': { const r = fireExec(G, v); if (!r.ok) toast(r.error, 'bad'); else render(); break; }
+    case 'promoteexec': { const r = promoteExec(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('ترقية لمستوى ' + r.level, 'good'); render(); break; }
+    case 'setpos': { const r = setPositioning(G, v); if (!r.ok) toast(r.error, 'bad'); else render(); break; }
+    case 'campaign': { const r = launchCampaign(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('الحملة بدأت', 'good'); render(); break; }
+    case 'savebrand': { const inp = document.querySelector('[data-inp="brandname"]'); const r = renameBrand(G, inp && inp.value); if (!r.ok) toast(r.error, 'bad'); else toast('اسم البراند اتغير', 'good'); render(); break; }
     case 'buywh': { const r = buyWarehouse(G, v === 'cold'); if (!r.ok) toast(r.error, 'bad'); else toast('اتفتح المخزن', 'good'); render(); break; }
     case 'buytruck': { const r = buyTruck(G); if (!r.ok) toast(r.error, 'bad'); else toast('شاحنة جديدة في الأسطول', 'good'); render(); break; }
     case 'selltruck': { const r = sellTruck(G); if (!r.ok) toast(r.error, 'bad'); else toast('اتباعت بـ ' + money(r.back), 'good'); render(); break; }
@@ -3991,7 +4191,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
   window.SOUQ = { FACTORIES, RAWS, RECIPES, PRODUCTS, FACT, RECIPE, RAW, PROD, G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, jobRemaining, jobEta, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, finishedGroups, groupValue, deliverGroup, sellGroup, deliverAllGroups, sellAllGroups, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, exportPlan, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
-  Object.assign(window.SOUQ, { exportPayout, fxRate, laneOf, laneFreight, stepFx, buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
+  Object.assign(window.SOUQ, { unitCostFor, supplierFee, hireExec, fireExec, promoteExec, execBonus, execPayroll, EXECS, brandOf, setPositioning, renameBrand, launchCampaign, stepBrand, brandDemand, CAMPAIGNS, POSITIONS, exportPayout, fxRate, laneOf, laneFreight, stepFx, buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
 </script>
