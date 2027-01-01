@@ -320,6 +320,19 @@ input[type=number]{-moz-appearance:textfield}
 .factrow.open .fart{background:#e0e7ff}
 .upg .fart{flex:0 0 auto;display:grid;place-items:center;border-radius:9px;background:#f1f5f9;padding:2px}
 
+.ecorow{border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 10px;margin-top:8px;background:var(--surface)}
+.ecotop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ecotop strong{font-size:13.5px}
+.ecochips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.echip{font-family:inherit;font-size:11px;padding:5px 9px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--ink)}
+.echip.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+.echip.rec{background:var(--primary-soft);border-color:#c7d2fe;color:#1e3a8a;font-weight:700}
+.stmt{width:100%;border-collapse:collapse;font-size:12.5px}
+.stmt td{padding:6px 2px;border-bottom:1px dashed var(--border)}
+.stmt td.num{text-align:left;font-variant-numeric:tabular-nums}
+.stmt tr.bold td{font-weight:800;border-bottom:1.5px solid var(--border)}
+.stmt td.bad{color:var(--bad)}
+
 </style>
 </head>
 <body>
@@ -346,8 +359,197 @@ const CROPS=[{id:`tomato`,name:{ar:`طماطم`,en:`Tomatoes`},seedCost:60,growD
 const FACTORIES=[{id:`mill`,name:{ar:`مطحنة الحبوب`,en:`Grain mill`},blurb:{ar:`تحوّل القمح لدقيق ومكرونة.`,en:`Turns wheat into flour and pasta.`},cost:22e3,baseCapacity:25,recipes:[`flour`,`pasta`]},{id:`bakery`,name:{ar:`المخبز الآلي`,en:`Automated bakery`},blurb:{ar:`تخبز العيش الطازج من القمح.`,en:`Bakes fresh bread from wheat.`},cost:2e4,baseCapacity:30,recipes:[`bread`]},{id:`cannery`,name:{ar:`مصنع المعلبات`,en:`Canning plant`},blurb:{ar:`صلصة طماطم وخضار مجمدة.`,en:`Tomato paste and frozen vegetables.`},cost:26e3,baseCapacity:20,recipes:[`paste`,`frozenVeg`]},{id:`juicery`,name:{ar:`مصنع العصائر`,en:`Juice plant`},blurb:{ar:`يعصر البرتقال لعصير طبيعي.`,en:`Presses oranges into juice.`},cost:24e3,baseCapacity:20,recipes:[`juice`]},{id:`snackery`,name:{ar:`مصنع السناكس`,en:`Snack factory`},blurb:{ar:`بطاطس شيبسي مقرمشة.`,en:`Crunchy potato chips.`},cost:21e3,baseCapacity:25,recipes:[`chips`]},{id:`sugarPlant`,name:{ar:`مصنع السكر`,en:`Sugar refinery`},blurb:{ar:`يستخرج السكر من القصب.`,en:`Refines sugar from cane.`},cost:3e4,baseCapacity:18,recipes:[`sugar`]},{id:`oilPress`,name:{ar:`معصرة الزيتون`,en:`Olive oil press`},blurb:{ar:`تعصر الزيتون لزيت زيتون فاخر.`,en:`Presses olives into premium olive oil.`},cost:28e3,baseCapacity:15,recipes:[`oil`]},{id:`dairyPlant`,name:{ar:`مصنع الألبان`,en:`Dairy plant`},blurb:{ar:`يحوّل اللبن الخام لزبادي وجبنة ولبن معبأ.`,en:`Turns raw milk into yogurt, cheese and packed milk.`},cost:32e3,baseCapacity:18,recipes:[`yogurtMake`,`cheeseMake`,`milkPack`]},{id:`sweetsPlant`,name:{ar:`مصنع الحلويات`,en:`Sweets factory`},blurb:{ar:`شوكولاتة وبسكويت من الكاكاو واللبن.`,en:`Chocolate and biscuits from cocoa and milk.`},cost:34e3,baseCapacity:20,recipes:[`chocoMake`,`biscuitMake`]},{id:`coffeeRoaster`,name:{ar:`محمصة البن`,en:`Coffee roaster`},blurb:{ar:`تحمّص البن الأخضر وتعبّيه.`,en:`Roasts green coffee and packs it.`},cost:3e4,baseCapacity:22,recipes:[`coffeeRoast`]},{id:`datePacking`,name:{ar:`مصنع التمور`,en:`Dates plant`},blurb:{ar:`تمر معبأ وعجوة بالسمسم.`,en:`Packed dates and sesame date paste.`},cost:26e3,baseCapacity:20,recipes:[`datesPack`,`datePasteMake`]},{id:`cornMill`,name:{ar:`مصنع الذرة`,en:`Corn mill`},blurb:{ar:`كورن فليكس من الذرة.`,en:`Corn flakes from corn.`},cost:33e3,baseCapacity:20,recipes:[`cerealMake`]},{id:`tahiniPress`,name:{ar:`معصرة الطحينة`,en:`Tahini press`},blurb:{ar:`طحينة وحلاوة طحينية من السمسم.`,en:`Tahini and halva from sesame.`},cost:29e3,baseCapacity:16,recipes:[`tahiniMake`,`halvaMake`]},{id:`saltRefinery`,name:{ar:`مصنع الملح`,en:`Salt refinery`},blurb:{ar:`ينقّي الملح الخام ويعبّيه.`,en:`Refines and packs rock salt.`},cost:18e3,baseCapacity:24,recipes:[`saltPack`]}];
 const RECIPES=[{id:`flour`,name:{ar:`دقيق فاخر`,en:`Flour`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:1},{rawId:`packaging`,qty:.2}],output:`flour`,laborCost:.8},{id:`pasta`,name:{ar:`مكرونة`,en:`Pasta`},factoryId:`mill`,inputs:[{rawId:`wheat`,qty:.7},{rawId:`packaging`,qty:.2}],output:`pasta`,laborCost:.6},{id:`bread`,name:{ar:`عيش توست`,en:`Toast bread`},factoryId:`bakery`,inputs:[{rawId:`wheat`,qty:.4},{rawId:`packaging`,qty:.1}],output:`bread`,laborCost:.5},{id:`paste`,name:{ar:`صلصة طماطم`,en:`Tomato paste`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:1},{rawId:`packaging`,qty:.3}],output:`paste`,laborCost:.8},{id:`frozenVeg`,name:{ar:`خضار مجمدة`,en:`Frozen vegetables`},factoryId:`cannery`,inputs:[{rawId:`tomato`,qty:.6},{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.3}],output:`frozenVeg`,laborCost:1},{id:`juice`,name:{ar:`عصير برتقال`,en:`Orange juice`},factoryId:`juicery`,inputs:[{rawId:`orange`,qty:1},{rawId:`packaging`,qty:.4}],output:`juice`,laborCost:.8},{id:`chips`,name:{ar:`شيبسي`,en:`Chips`},factoryId:`snackery`,inputs:[{rawId:`potato`,qty:.6},{rawId:`packaging`,qty:.2}],output:`chips`,laborCost:.5},{id:`sugar`,name:{ar:`سكر`,en:`Sugar`},factoryId:`sugarPlant`,inputs:[{rawId:`cane`,qty:1.2},{rawId:`packaging`,qty:.2}],output:`sugar`,laborCost:.8},{id:`oil`,name:{ar:`زيت زيتون`,en:`Olive oil`},factoryId:`oilPress`,inputs:[{rawId:`olive`,qty:1.8},{rawId:`packaging`,qty:.3}],output:`oliveOil`,laborCost:1.5},{id:`yogurtMake`,name:{ar:`زبادي`,en:`Yogurt`},factoryId:`dairyPlant`,inputs:[{rawId:`rawMilk`,qty:1},{rawId:`packaging`,qty:.2}],output:`yogurt`,laborCost:.6},{id:`cheeseMake`,name:{ar:`جبن أبيض`,en:`White cheese`},factoryId:`dairyPlant`,inputs:[{rawId:`rawMilk`,qty:1.8},{rawId:`saltRock`,qty:.06},{rawId:`packaging`,qty:.2}],output:`cheese`,laborCost:1.2},{id:`milkPack`,name:{ar:`لبن معبأ`,en:`Packed milk`},factoryId:`dairyPlant`,inputs:[{rawId:`rawMilk`,qty:1},{rawId:`packaging`,qty:.25}],output:`milk`,laborCost:.7},{id:`chocoMake`,name:{ar:`شوكولاتة`,en:`Chocolate`},factoryId:`sweetsPlant`,inputs:[{rawId:`cocoa`,qty:.35},{rawId:`rawMilk`,qty:.4},{rawId:`packaging`,qty:.15}],output:`chocolate`,laborCost:.9},{id:`biscuitMake`,name:{ar:`بسكويت`,en:`Biscuits`},factoryId:`sweetsPlant`,inputs:[{rawId:`corn`,qty:.4},{rawId:`cocoa`,qty:.08},{rawId:`packaging`,qty:.2}],output:`biscuits`,laborCost:.6},{id:`coffeeRoast`,name:{ar:`قهوة محمصة`,en:`Roasted coffee`},factoryId:`coffeeRoaster`,inputs:[{rawId:`coffeeBean`,qty:1},{rawId:`packaging`,qty:.2}],output:`coffee`,laborCost:1},{id:`datesPack`,name:{ar:`تمر معبأ`,en:`Packed dates`},factoryId:`datePacking`,inputs:[{rawId:`dateFruit`,qty:1},{rawId:`packaging`,qty:.2}],output:`dates`,laborCost:.6},{id:`datePasteMake`,name:{ar:`عجوة`,en:`Date paste`},factoryId:`datePacking`,inputs:[{rawId:`dateFruit`,qty:1.6},{rawId:`sesame`,qty:.15},{rawId:`packaging`,qty:.2}],output:`datePaste`,laborCost:.8},{id:`cerealMake`,name:{ar:`كورن فليكس`,en:`Corn flakes`},factoryId:`cornMill`,inputs:[{rawId:`corn`,qty:1},{rawId:`saltRock`,qty:.04},{rawId:`packaging`,qty:.3}],output:`cereal`,laborCost:.7},{id:`tahiniMake`,name:{ar:`طحينة`,en:`Tahini`},factoryId:`tahiniPress`,inputs:[{rawId:`sesame`,qty:1},{rawId:`packaging`,qty:.2}],output:`tahini`,laborCost:.8},{id:`halvaMake`,name:{ar:`حلاوة طحينية`,en:`Halva`},factoryId:`tahiniPress`,inputs:[{rawId:`sesame`,qty:1.2},{rawId:`packaging`,qty:.25}],output:`halva`,laborCost:.9},{id:`saltPack`,name:{ar:`ملح معبأ`,en:`Packed salt`},factoryId:`saltRefinery`,inputs:[{rawId:`saltRock`,qty:1},{rawId:`packaging`,qty:.12}],output:`salt`,laborCost:.3}];
 
+/* ================= Souq Empire 2.0 — economy engine =================
+   Macro state (inflation, season, confidence, competitor index, fuel, rates),
+   pricing strategies per product, and the three financial statements.
+   Everything here reads and writes the real game state — no static numbers. */
+
+const STRATEGIES = [
+  { id: 'cost', name: 'تكلفة + هامش', short: 'تكلفة', margin: 0.32, demand: 1,
+    note: 'سعر = التكلفة + هامش ربح 32%. أمان وربح مضمون.' },
+  { id: 'competitive', name: 'تنافسي', short: 'تنافسي', margin: 0.16, demand: 1.06,
+    note: 'قريب من سعر السوق — يجيب زباين أكتر بربح أقل.' },
+  { id: 'premium', name: 'بريميوم', short: 'بريميوم', margin: 0.55, demand: 0.82,
+    note: 'أغلى من السوق — ربح أعلى للوحدة وزباين أقل.' },
+  { id: 'penetration', name: 'اختراق', short: 'اختراق', margin: -0.05, demand: 1.3,
+    note: 'أرخص من التكلفة شوية — بتكسب حصة سوق وتخسر على الوحدة.' },
+  { id: 'promo', name: 'عرض ترويجي', short: 'عرض', margin: 0.06, demand: 1.22,
+    note: 'سعر مخفّض لفترة — حركة بيع عالية وهامش رفيع.' }
+];
+const STRAT = Object.fromEntries(STRATEGIES.map(s => [s.id, s]));
+
+function newMacro() {
+  return { inflation: 1, season: 1, confidence: 1, compIndex: 1, fuel: 1, rate: 0.12, cycle: 0, drift: 0 };
+}
+
+/* one day of macro movement: slow inflation, a yearly-ish season wave,
+   confidence that reacts to how the player's last week went, and a
+   competitor price index that wanders on its own. */
+function stepMacro(G, rnd) {
+  const m = G.macro || (G.macro = newMacro());
+  const r = rnd || (() => 0.5);
+  m.cycle = (m.cycle || 0) + 1;
+  // inflation: creeps up, occasionally jumps (crisis events push it)
+  const crisis = (G.events || []).some(e => ['inflation', 'fuel', 'recession', 'currency'].includes(e.key) && e.endDay >= G.day);
+  m.inflation = Math.round((m.inflation * (1 + (crisis ? 0.0016 : 0.0004) + (r() - 0.5) * 0.0006)) * 1e6) / 1e6;
+  // season: a 60-day wave, 1.0 at the flat part
+  m.season = Math.round((1 + Math.sin(m.cycle / 60 * Math.PI * 2) * 0.09) * 1000) / 1000;
+  // confidence: driven by the player's own last 7 days, bounded
+  const last7 = (G.history || []).slice(0, 7);
+  const netSum = last7.reduce((a, h) => a + (h.net || 0), 0);
+  const stockouts = last7.reduce((a, h) => a + (h.stockouts || 0), 0);
+  const target = clamp(1 + (netSum > 0 ? 0.06 : -0.06) - Math.min(0.18, stockouts * 0.004), 0.8, 1.2);
+  m.confidence = Math.round((m.confidence * 0.85 + target * 0.15) * 1000) / 1000;
+  // competitor index: wanders, drifts up when the player's prices are high
+  const myAvg = avgPriceRatio(G);
+  m.compIndex = Math.round(clamp(m.compIndex + (r() - 0.48) * 0.02 + (myAvg > 1.15 ? 0.006 : 0), 0.82, 1.35) * 1000) / 1000;
+  m.fuel = Math.round(clamp(m.fuel * (1 + (r() - 0.5) * 0.004 + (crisis ? 0.002 : 0)), 0.9, 1.6) * 1000) / 1000;
+  m.rate = Math.round(clamp(0.12 + (m.inflation - 1) * 1.2 + (crisis ? 0.02 : 0), 0.08, 0.3) * 1000) / 1000;
+  return m;
+}
+
+/* how far the player's shelf prices sit from the market, 1 = at market */
+function avgPriceRatio(G) {
+  let n = 0, sum = 0;
+  for (const p of PRODUCTS) {
+    const price = (G.prices || {})[p.id];
+    if (!price) continue;
+    sum += price / marketPriceNow(G, p); n++;
+  }
+  return n ? sum / n : 1;
+}
+
+/* market price with inflation baked in — the reference every strategy prices against */
+function marketPriceNow(G, p) {
+  const m = G.macro || newMacro();
+  return Math.round(p.marketPrice * m.inflation * 100) / 100;
+}
+
+/* what a unit really costs the player today: supplier cost with inflation + events */
+function unitCostNow(G, pid) {
+  const p = PROD[pid];
+  if (!p) return 0;
+  const m = G.macro || newMacro();
+  const ef = eventFactors(G);
+  return Math.round(p.cost * m.inflation * ef.priceMult * 100) / 100;
+}
+
+/* the engine's recommended price for a product under a strategy */
+function recPrice(G, pid, stratId) {
+  const p = PROD[pid];
+  if (!p) return 0;
+  const s = STRAT[stratId || strategyOf(G, pid)] || STRAT.cost;
+  const cost = unitCostNow(G, pid);
+  const market = marketPriceNow(G, p);
+  const byCost = cost * (1 + s.margin);
+  // blend the cost view with the market view so a strategy still tracks the street
+  const blend = s.id === 'competitive' ? market * 0.97 : s.id === 'premium' ? Math.max(byCost, market * 1.18) :
+    s.id === 'penetration' ? Math.min(byCost, market * 0.82) : s.id === 'promo' ? market * 0.88 : byCost;
+  return Math.max(1, Math.round(blend * 100) / 100);
+}
+function strategyOf(G, pid) { return (G.strategy && G.strategy[pid]) || 'cost'; }
+function setStrategy(G, pid, stratId) {
+  if (!PROD[pid] || !STRAT[stratId]) return { ok: false, error: 'استراتيجية غير معروفة.' };
+  G.strategy = G.strategy || {};
+  G.strategy[pid] = stratId;
+  G.prices = G.prices || {};
+  G.prices[pid] = recPrice(G, pid, stratId);
+  save(G);
+  return { ok: true, price: G.prices[pid] };
+}
+function applyAllPrices(G, stratId) {
+  let n = 0;
+  for (const p of PRODUCTS) {
+    if (stratId) { G.strategy = G.strategy || {}; G.strategy[p.id] = stratId; }
+    G.prices = G.prices || {};
+    G.prices[p.id] = recPrice(G, p.id, strategyOf(G, p.id));
+    n++;
+  }
+  save(G);
+  return { ok: true, count: n };
+}
+
+/* margin on one unit at the current shelf price */
+function unitMargin(G, pid) {
+  const price = (G.prices || {})[pid] ?? (PROD[pid] ? PROD[pid].marketPrice : 0);
+  const cost = unitCostNow(G, pid);
+  return { price, cost, profit: Math.round((price - cost) * 100) / 100, pct: cost > 0 ? Math.round((price - cost) / cost * 1000) / 10 : 0 };
+}
+
+/* demand multiplier from macro + the product's strategy */
+function macroDemand(G) {
+  const m = G.macro || newMacro();
+  return Math.round(m.season * m.confidence * clamp(1.18 - (m.compIndex - 1) * 0.9, 0.72, 1.18) * 1000) / 1000;
+}
+function strategyDemand(G, pid) {
+  const s = STRAT[strategyOf(G, pid)];
+  return s ? s.demand : 1;
+}
+
+/* ---------------- financial statements ---------------- */
+function ledger(G, kind, amount, label) {
+  G.ledger = G.ledger || [];
+  G.ledger.unshift({ day: G.day, kind, amount: Math.round(amount * 100) / 100, label });
+  if (G.ledger.length > 240) G.ledger.length = 240;
+}
+
+/* income statement over the last N days, straight from the daily reports */
+function incomeStatement(G, days) {
+  const rows = (G.history || []).slice(0, days || 30);
+  const sum = k => Math.round(rows.reduce((a, r) => a + (r[k] || 0), 0));
+  const revenue = sum('revenue');
+  const cogs = sum('cogs');
+  const waste = sum('waste');
+  const salaries = sum('salaries');
+  const rent = sum('rent');
+  const utilities = sum('utilities');
+  const handling = sum('handling');
+  const interest = sum('interest');
+  const other = sum('other');
+  const gross = revenue - cogs;
+  const opex = waste + salaries + rent + utilities + handling;
+  const ebit = gross - opex;
+  const net = ebit - interest - other;
+  return { days: rows.length, revenue, cogs, waste, salaries, rent, utilities, handling, interest, other, gross, opex, ebit, net, rows };
+}
+
+/* balance sheet from the live book values plus what the player owes */
+function balanceSheet(G) {
+  const b = bookValues(G);
+  const retained = Math.round((G.history || []).reduce((a, r) => a + (r.net || 0), 0));
+  return {
+    assets: b.assets, totalAssets: Math.round(b.totalAssets),
+    liabilities: { 'قروض': Math.round(b.liabilities) }, totalLiabilities: Math.round(b.liabilities),
+    equity: { 'رأس المال المدفوع': Math.round(b.totalAssets - b.liabilities - retained), 'أرباح محتجزة': retained },
+    totalEquity: Math.round(b.totalAssets - b.liabilities)
+  };
+}
+
+/* cash flow over the last N days: operating from the reports,
+   investing and financing from the ledger of real purchases and loans */
+function cashFlow(G, days) {
+  const d = days || 30;
+  const rows = (G.history || []).slice(0, d);
+  const fromDay = rows.length ? rows[rows.length - 1].day : G.day;
+  const op = rows.reduce((a, r) => a + (r.revenue || 0) - (r.rent || 0) - (r.utilities || 0) - (r.salaries || 0) - (r.handling || 0) - (r.waste || 0) - (r.interest || 0) - (r.other || 0), 0);
+  const led = (G.ledger || []).filter(l => l.day >= fromDay);
+  const inv = led.filter(l => l.kind === 'inv').reduce((a, l) => a + l.amount, 0);
+  const fin = led.filter(l => l.kind === 'fin').reduce((a, l) => a + l.amount, 0);
+  const startCash = rows.length ? rows[rows.length - 1].cashStart : G.cash;
+  return {
+    days: rows.length, fromDay,
+    operating: Math.round(op),
+    investing: Math.round(inv),
+    financing: Math.round(fin),
+    net: Math.round(op + inv + fin),
+    startCash: Math.round(startCash || 0),
+    endCash: Math.round(G.cash),
+    items: led.slice(0, 12)
+  };
+}
+
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 01:14 · a0fb9b70';
+const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 17:37 · 5b981512';
 
 const CFG = {
   dayMs: 60000,
@@ -462,12 +664,14 @@ const TIERS = [
     cats: ['dry', 'beverages', 'snacks', 'dairy', 'produce', 'bakery', 'frozen', 'cleaning'],
     note: 'هايبر: كل البقالة + قسم الأجهزة والأدوات المنزلية' },
   { id: 'multi', name: 'متجر متعدد', capMult: 3.6, traffic: 1.7, dept: true, cats: null,
-    note: 'متجر متعدد: كل الأقسام بما فيها الأجهزة والأدوات' }
+    note: 'متجر متعدد: كل الأقسام بما فيها الأجهزة والأدوات' },
+  { id: 'mall', name: 'هايبر ماركت كبير', capMult: 5.4, traffic: 2.15, dept: true, cats: null,
+    note: 'هايبر ماركت كبير: مساحة ضخمة، حركة عالية، وكل الأقسام' }
 ];
 const TIER = Object.fromEntries(TIERS.map(t => [t.id, t]));
-const TIER_NEXT = { grocery: 'hyper', hyper: 'multi', multi: null };
-const TIER_COST = { hyper: 30000, multi: 90000 };
-const TIER_DAYS = { hyper: 1, multi: 2 };
+const TIER_NEXT = { grocery: 'hyper', hyper: 'multi', multi: 'mall', mall: null };
+const TIER_COST = { hyper: 30000, multi: 90000, mall: 240000 };
+const TIER_DAYS = { hyper: 1, multi: 2, mall: 3 };
 function tierOf(store) { return TIER[store.tier || (store.isMain ? 'multi' : 'grocery')] || TIER.grocery; }
 function tierCost(G, store) {
   const next = TIER_NEXT[store.tier || 'grocery'];
@@ -486,6 +690,7 @@ function startTierUpgrade(G, storeId) {
   const cost = tierCost(G, store);
   if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
   G.cash -= cost;
+  ledger(G, 'inv', cost, 'ترقية نوع المتجر');
   store.upgrading = { to: next, daysLeft: TIER_DAYS[next] };
   notify(G, 'info', 'بدأت ترقية ' + store.name + ' لـ' + TIER[next].name + ' — ' + TIER_DAYS[next] + ' يوم.');
   save(G);
@@ -552,6 +757,9 @@ function newGame() {
     loan: null,
     events: [],
     competitorIndex: 1,
+    macro: newMacro(),
+    strategy: {},
+    ledger: [],
     history: [],
     notifs: [],
     objectives: {},
@@ -662,6 +870,7 @@ function orderDept(G, storeId, items) {
     return { ok: false, error: 'مساحة القسم مش كفاية (' + Math.max(0, deptCap(store) - deptSpace(store)) + ' وحدة مساحة فاضية) — وسّع المتجر أو قلل الكمية.' };
   }
   G.cash = Math.round((G.cash - total) * 100) / 100;
+  ledger(G, 'op', total, 'طلبات موردين');
   G.orders.push({
     id: uid('po'), supplierId: 'appliances', dept: true, storeId: store.id,
     items: clean.map(i => ({ productId: i.productId, qty: i.qty, unitCost: APP[i.productId].cost })),
@@ -737,7 +946,8 @@ function demandAt(G, store, pid, priceOverride) {
   const taste = loves.includes(p.category) ? 1.15 : (weak.includes(p.category) ? 0.9 : 1);
   const comp = store.comp || 1;
   const traffic = store.isMain ? 1 : tierOf(store).traffic;
-  return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt * taste / comp * traffic);
+  const macro = macroDemand(G) * strategyDemand(G, pid);
+  return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt * taste / comp * traffic * macro);
 }
 
 function bookValues(G) {
@@ -1046,7 +1256,8 @@ function settleExports(G) {
 function advanceDay(G) {
   const rep = {
     day: G.day + 1, revenue: 0, cogs: 0, waste: 0, rent: 0, utilities: 0, salaries: 0,
-    loanPay: 0, interest: 0, other: 0, handling: 0, net: 0, unitsSold: 0, demandTotal: 0, stockouts: 0, byStore: {}
+    loanPay: 0, interest: 0, other: 0, handling: 0, net: 0, unitsSold: 0, demandTotal: 0, stockouts: 0, byStore: {},
+    cashStart: G.cash, macro: null
   };
   G.day++;
   G.events = G.events.filter(e => e.endDay >= G.day);
@@ -1054,6 +1265,7 @@ function advanceDay(G) {
   // market drift + random event
   const r = rngOf(G.seed ^ (G.day * 2654435761));
   G.competitorIndex = Math.round(clamp(G.competitorIndex + (r() - 0.5) * 0.02, 0.9, 1.08) * 1000) / 1000;
+  rep.macro = { ...stepMacro(G, r) };
   if (G.day >= 3 && G.events.length < 2 && r() < 0.22) {
     const keys = Object.keys(EVENTS);
     const key = keys[Math.floor(r() * keys.length)];
@@ -1490,6 +1702,7 @@ function buyUpgrade(G, storeId, upId) {
   const cost = Math.round(u.baseCost * Math.pow(1.65, lvl));
   if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية — ناقص ' + fmt(cost - G.cash) + ' ج.م.' };
   G.cash -= cost;
+  ledger(G, 'op', cost, 'تعيين موظف');
   store.upgrades[upId] = lvl + 1;
   if (upId === 'facade') store.rep = Math.min(100, store.rep + 7);
   checkObjectives(G);
@@ -1566,6 +1779,7 @@ function takeLoan(G, arg) {
   if (!offer) return { ok: false, error: 'عرض القرض ده مش متاح.' };
   G.loan = { principal: offer.amount, interest: offer.interest, balance: offer.total, daily: offer.daily, daysLeft: offer.days, days: offer.days, rate: offer.rate, label: offer.label };
   G.cash += offer.amount;
+  ledger(G, 'fin', -offer.amount, offer.label);
   notify(G, 'info', offer.label + ' ' + money(offer.amount) + ' — القسط اليومي ' + money(offer.daily) + ' لمدة ' + offer.days + ' يوم، وإجمالي السداد ' + money(offer.total) + '.');
   save(G);
   return { ok: true, offer };
@@ -1579,6 +1793,7 @@ function repayLoan(G) {
   const payoff = loanPayoff(G);
   if (G.cash < payoff) return { ok: false, error: 'الكاش مش كفاية للسداد — ناقص ' + money(payoff - G.cash) + '.' };
   G.cash = Math.round((G.cash - payoff) * 100) / 100;
+  ledger(G, 'fin', payoff, 'سداد قرض');
   const saved = Math.round((G.loan.balance - G.loan.principal) * 100) / 100;
   notify(G, 'good', 'سدّدت القرض كله بـ ' + money(payoff) + ' — القسط اليومي وقف من النهاردة.');
   G.loan = null;
@@ -1589,6 +1804,7 @@ function expandStage2(G) {
   if (G.stage >= 2) return { ok: false, error: 'إنت بالفعل في المرحلة الثانية.' };
   if (G.cash < CFG.stage2Cost) return { ok: false, error: 'محتاج ' + money(CFG.stage2Cost) + '.' };
   G.cash -= CFG.stage2Cost;
+  ledger(G, 'inv', CFG.stage2Cost, 'المرحلة الثانية');
   G.stage = 2;
   G.stores[0].name = 'سوبرماركت النور';
   notify(G, 'good', 'مبروك! المتجر بقى سوبرماركت — المرحلة الثانية اتفتحت: عروض، ولاء، فرع تاني، مزارع ومصانع.');
@@ -1600,6 +1816,7 @@ function buyPromo(G) {
   if (G.stage < 2) return { ok: false, error: 'العروض بتتفتح في المرحلة الثانية.' };
   if (G.cash < CFG.promoCost) return { ok: false, error: 'الكاش مش كفاية.' };
   G.cash -= CFG.promoCost;
+  ledger(G, 'op', CFG.promoCost, 'حملة إعلانية');
   G.promo = { startDay: G.day, endDay: G.day + CFG.promoDays - 1, boost: CFG.promoBoost };
   notify(G, 'info', 'عرض ترويجي شغّال ' + CFG.promoDays + ' يوم (+30% طلب).');
   save(G);
@@ -1610,6 +1827,7 @@ function buyLoyalty(G) {
   if (G.loyalty >= CFG.loyaltyMax) return { ok: false, error: 'وصلت لأقصى مستوى ولاء.' };
   if (G.cash < CFG.loyaltyCost) return { ok: false, error: 'الكاش مش كفاية.' };
   G.cash -= CFG.loyaltyCost;
+  ledger(G, 'op', CFG.loyaltyCost, 'برنامج ولاء');
   G.loyalty++;
   notify(G, 'good', 'برنامج الولاء مستوى ' + G.loyalty + ' — طلب أعلى 8% بشكل دائم.');
   save(G);
@@ -1640,6 +1858,7 @@ function openBranch(G, govId) {
   const cost = nextBranchCost(G);
   if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
   G.cash -= cost;
+  ledger(G, 'inv', cost, 'فرع جديد');
   const n = branchCount(G) + 1;
   const b = newStore('branch' + n, uniqueBranchName(G, gov), false, CFG.branchDemand * gov.demand);
   b.gov = gov.id;
@@ -1677,6 +1896,7 @@ function buyFarm(G) {
   if (G.farm) return { ok: false, error: 'عندك مزرعة.' };
   if (G.cash < CFG.farmCost) return { ok: false, error: 'محتاج ' + money(CFG.farmCost) + '.' };
   G.cash -= CFG.farmCost;
+  ledger(G, 'inv', CFG.farmCost, 'شراء مزرعة');
   G.farm = { plots: [{}, {}, {}], irrigation: 0, machinery: 0, workers: 0 };
   notify(G, 'good', 'اشتريت المزرعة — 3 قطع أرض جاهزة للزراعة.');
   checkObjectives(G);
@@ -1690,6 +1910,7 @@ function plantCrop(G, cropId, plotIdx) {
   if (plot.cropId && !plot.ready) return { ok: false, error: 'القطعة مشغولة.' };
   if (G.cash < c.seedCost) return { ok: false, error: 'الكاش مش كفاية للتقاوي.' };
   G.cash -= c.seedCost;
+  ledger(G, 'op', c.seedCost, 'بذور وزراعة');
   Object.assign(plot, { cropId, progress: 0, days: c.growDays, ready: false, seedCost: c.seedCost });
   save(G);
   return { ok: true };
@@ -1739,6 +1960,7 @@ function buyIrrigation(G) {
   if (G.farm.irrigation >= 2) return { ok: false, error: 'وصلت لأقصى مستوى ري.' };
   if (G.cash < CFG.irrigationCost) return { ok: false, error: 'الكاش مش كفاية.' };
   G.cash -= CFG.irrigationCost;
+  ledger(G, 'inv', CFG.irrigationCost, 'شبكة ريّ');
   G.farm.irrigation++;
   save(G);
   return { ok: true };
@@ -1748,6 +1970,7 @@ function buyMachinery(G) {
   if (G.farm.machinery >= 2) return { ok: false, error: 'وصلت لأقصى مستوى آلات.' };
   if (G.cash < CFG.machineryCost) return { ok: false, error: 'الكاش مش كفاية.' };
   G.cash -= CFG.machineryCost;
+  ledger(G, 'inv', CFG.machineryCost, 'معدات المزرعة');
   G.farm.machinery++;
   G.farm.plots.push({});
   save(G);
@@ -1767,6 +1990,7 @@ function buyFactory(G, type) {
   if (G.factories.some(x => x.type === type)) return { ok: false, error: 'عندك مصنع من النوع ده.' };
   if (G.cash < f.cost) return { ok: false, error: 'محتاج ' + money(f.cost) + '.' };
   G.cash -= f.cost;
+  ledger(G, 'inv', f.cost, 'شراء مصنع');
   G.factories.push({ type, level: 0, quality: 0, workers: 0, jobs: [], finished: [], autoSell: false });
   notify(G, 'good', 'اشتريت ' + f.name.ar + '.');
   checkObjectives(G);
@@ -1779,6 +2003,7 @@ function upgradeFactory(G, idx) {
   const cost = lineCost(f);
   if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية (' + money(cost) + ').' };
   G.cash -= cost;
+  ledger(G, 'inv', cost, 'توسيع خط إنتاج');
   f.level++;
   save(G);
   return { ok: true };
@@ -1930,6 +2155,7 @@ function expandLine(G, idx) {
   const cost = lineCost(f);
   if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية (' + money(cost) + ').' };
   G.cash -= cost;
+  ledger(G, 'inv', cost, 'ترقية');
   f.level++;
   save(G);
   return { ok: true, cost };
@@ -1940,6 +2166,7 @@ function improveQuality(G, idx) {
   const qcost = qualityCost(f);
   if (G.cash < qcost) return { ok: false, error: 'الكاش مش كفاية (' + money(qcost) + ').' };
   G.cash -= qcost;
+  ledger(G, 'inv', qcost, 'تحسين الجودة');
   f.quality = (f.quality || 0) + 1;
   save(G);
   return { ok: true, quality: f.quality, cost: qcost };
@@ -1969,6 +2196,7 @@ function buyRaw(G, rawId, qty) {
   const cost = r.price * qty;
   if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية.' };
   G.cash -= cost;
+  ledger(G, 'op', cost, 'شراء خام');
   const old = G.rawStock[rawId] || 0;
   const oldCost = (G.rawCost[rawId] || r.price) * old;
   G.rawStock[rawId] = old + qty;
@@ -2026,6 +2254,10 @@ function load() {
     G.settings = G.settings || { autoRestock: false, tutorialDone: false, lastTab: 'home' };
     if (!G.exports) G.exports = newExports();
     if (G.exports && G.exports.offers) G.exports.offers = G.exports.offers.filter(o => o.factoryType);
+    if (!G.macro) G.macro = newMacro();
+    if (!G.strategy) G.strategy = {};
+    if (!G.ledger) G.ledger = [];
+    if (!G.prices) G.prices = {};
     if (!G.stats) G.stats = { totalOrders: 0, totalRevenue: 0, profitableDays: 0, stockoutDays: 0, totalWasteCost: 0, totalUnitsSold: 0, factoryUnits: 0, harvests: 0 };
     return G;
   } catch (e) { return null; }
@@ -2055,6 +2287,7 @@ const TABS = [
   ['suppliers', 'الموردون', 'suppliers'],
   ['inventory', 'المخزون', 'inventory'],
   ['store', 'المتاجر والموظفون', 'store'],
+  ['economy', 'الاقتصاد', 'finance'],
   ['finance', 'البنك والتقارير', 'finance'],
   ['expansion', 'التوسّع', 'expansion'],
   ['farms', 'المزارع', 'farms'],
@@ -2594,6 +2827,73 @@ function viewStore() {
 }
 
 /* ---------- finance (FIX 4) ---------- *//* ---------- finance (FIX 4) ---------- */
+
+/* ---------- economy: macro, pricing strategies, statements ---------- */
+function viewEconomy() {
+  const m = G.macro || newMacro();
+  const is = incomeStatement(G, 30);
+  const cf = cashFlow(G, 30);
+  const bs = balanceSheet(G);
+  const list = UI.ecoCat && UI.ecoCat !== 'all' ? PRODUCTS.filter(p => p.category === UI.ecoCat) : PRODUCTS;
+  const shown = list.slice(0, 24);
+  const rows = shown.map(p => {
+    const strat = strategyOf(G, p.id);
+    const rec = recPrice(G, p.id, strat);
+    const price = G.prices[p.id] ?? p.marketPrice;
+    const mm = unitMargin(G, p.id);
+    const dem = Math.round(demandAt(G, G.stores[0] || { rep: 50, inv: {}, comp: 1, demandMult: 1, isMain: true }, p.id));
+    return '<div class="ecorow">' +
+      '<div class="ecotop"><strong>' + p.name + '</strong><span class="chip ' + (mm.profit >= 0 ? 'good' : 'bad') + '">' + (mm.profit >= 0 ? '+' : '') + fmt1(mm.profit) + ' / وحدة · ' + mm.pct + '%</span></div>' +
+      '<small class="muted">سعر السوق ' + fmt1(marketPriceNow(G, p)) + ' · تكلفة ' + fmt1(mm.cost) + ' · سعرك ' + fmt1(price) + ' · طلب متوقع ' + fmt(dem) + '/يوم</small>' +
+      '<div class="ecochips">' + STRATEGIES.map(x =>
+        '<button class="echip ' + (strat === x.id ? 'on' : '') + '" data-a="setstrat" data-v="' + p.id + '" data-s="' + x.id + '">' + x.short + '</button>').join('') +
+        '<button class="echip rec" data-a="useprice" data-v="' + p.id + '">المقترح ' + fmt1(rec) + '</button></div>' +
+      '</div>';
+  }).join('');
+  const st = STRAT[UI.ecoStrat || 'cost'];
+  return [
+    '<section class="card"><h1>الاقتصاد والتسعير</h1><p class="muted">السوق بيتحرك لوحده: تضخم، موسم، ثقة مستهلكين، ومنافسين. إنت اللي بتحدد سعرك واستراتيجيتك.</p></section>',
+    '<section class="card"><h2>حالة السوق</h2>',
+    '<div class="grid2 tight">',
+    stat('التضخم', fmt1((m.inflation - 1) * 100) + '%'),
+    stat('الموسم', '×' + fmt1(m.season)),
+    stat('ثقة المستهلك', '×' + fmt1(m.confidence)),
+    stat('مؤشر المنافسين', '×' + fmt1(m.compIndex)),
+    stat('سعر الفائدة', fmt1(m.rate * 100) + '%'),
+    stat('الطلب الكلي', '×' + fmt1(macroDemand(G))),
+    '</div>',
+    '<p class="muted small">التضخم بيرفع تكلفة الشراء وسعر السوق مع بعض. ثقة المستهلك بتتحسن لما أيامك تكسب، وبتنزل مع نفاد الرفوف.</p></section>',
+    '<section class="card"><div class="row-between"><h2>لوحة الأسعار</h2><button class="btn sm" data-a="applyall" data-v="' + (UI.ecoStrat || 'cost') + '">طبّق «' + st.short + '» على كل المنتجات</button></div>',
+    '<div class="ecochips" style="margin-bottom:8px">' + STRATEGIES.map(x => '<button class="echip ' + ((UI.ecoStrat || 'cost') === x.id ? 'on' : '') + '" data-a="ecostrat" data-v="' + x.id + '">' + x.name + '</button>').join('') + '</div>',
+    '<p class="muted small">' + st.note + '</p>',
+    rows,
+    list.length > shown.length ? '<p class="muted small">بيظهر أول ' + shown.length + ' منتج — في ' + (list.length - shown.length) + ' كمان في تاب المنتجات.</p>' : '',
+    '</section>',
+    '<section class="card"><h2>قائمة الدخل · آخر ' + (is.days || 0) + ' يوم</h2>',
+    statementRows([
+      ['الإيراد', is.revenue, 'good'], ['تكلفة البضاعة المباعة', -is.cogs], ['مجمل الربح', is.gross, 'bold'],
+      ['مرتبات', -is.salaries], ['إيجار', -is.rent], ['كهربا ومرافق', -is.utilities], ['مناولة', -is.handling], ['تالف', -is.waste],
+      ['الربح التشغيلي', is.ebit, 'bold'], ['فوائد', -is.interest], ['مصروفات أخرى', -is.other], ['صافي الربح', is.net, 'bold']
+    ]), '</section>',
+    '<section class="card"><h2>الميزانية</h2>',
+    statementRows(Object.entries(bs.assets).map(([k, v]) => [k, v]).concat([['إجمالي الأصول', bs.totalAssets, 'bold']])),
+    statementRows(Object.entries(bs.liabilities).map(([k, v]) => [k, -v]).concat([['إجمالي الالتزامات', -bs.totalLiabilities, 'bold']])),
+    statementRows(Object.entries(bs.equity).map(([k, v]) => [k, v]).concat([['حقوق الملكية', bs.totalEquity, 'bold']])),
+    '</section>',
+    '<section class="card"><h2>التدفقات النقدية · آخر ' + (cf.days || 0) + ' يوم</h2>',
+    statementRows([
+      ['التشغيل', cf.operating], ['الاستثمار', cf.investing], ['التمويل', cf.financing],
+      ['صافي الحركة', cf.net, 'bold'], ['الكاش في الآخر', cf.endCash, 'bold']
+    ]),
+    (cf.items || []).length ? '<p class="muted small">آخر حركات: ' + cf.items.slice(0, 6).map(i => i.label + ' ' + money(Math.abs(i.amount))).join(' · ') + '</p>' : '',
+    '</section>'
+  ].join('');
+}
+function statementRows(rows) {
+  return '<table class="stmt">' + rows.map(([label, val, cls]) =>
+    '<tr class="' + (cls || '') + '"><td>' + label + '</td><td class="num ' + (val < 0 ? 'bad' : '') + '">' + money(val) + '</td></tr>').join('') + '</table>';
+}
+
 function viewFinance() {
   const b = bookValues(G);
   const rep = G.lastReport;
@@ -3025,7 +3325,7 @@ function viewExport() {
 }
 
 /* ---------- render ---------- *//* ---------- render ---------- */
-const VIEWS = { home: viewHome, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
+const VIEWS = { home: viewHome, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
 function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
@@ -3064,6 +3364,10 @@ function act(a, ds) {
     case 'tab': UI.tab = v; G.settings.lastTab = v; if (v !== 'store') UI.storeView = null; if (v === 'export') markExportsSeen(); renderTab(); break;
     case 'speed': G.speed = +v; render(); if (G.speed > 0) startClock(); else stopClock(); break;
     case 'nextday': G.progress = 0; advanceDay(G); render(); lastPct = -1; break;
+    case 'setstrat': { const r = setStrategy(G, v, ds.s); if (!r.ok) toast(r.error, 'bad'); else { toast(STRAT[ds.s].short + ' · السعر بقى ' + money(r.price), 'good'); render(); } break; }
+    case 'ecostrat': UI.ecoStrat = v; render(); break;
+    case 'applyall': { const r = applyAllPrices(G, v || 'cost'); toast('اتظبط سعر ' + r.count + ' منتج على «' + STRAT[v || 'cost'].short + '»', 'good'); render(); break; }
+    case 'useprice': { const pr = recPrice(G, v, strategyOf(G, v)); G.prices[v] = pr; save(G); toast('سعر ' + PROD[v].name + ' بقى ' + money(pr), 'good'); render(); break; }
     case 'cat': UI.cat = v; [...document.querySelectorAll('[data-a="cat"]')].forEach(b => b.classList.toggle('on', b.dataset.v === v)); filterProductRows(); break;
     case 'resetprice': setPrice(G, ds.pid, PROD[ds.pid].marketPrice); { const i = document.querySelector('input[data-inp="price"][data-pid="' + ds.pid + '"]'); if (i) i.value = G.prices[ds.pid]; refreshProductRow(ds.pid); } break;
     case 'opencart': UI.cart = { supId: v, storeId: G.stores[0].id, items: {}, cat: 'all' }; render(); break;
@@ -3256,7 +3560,7 @@ document.addEventListener('click', e => {
   const a = t.getAttribute('data-a');
   if (a === 'sheetbg') { if (e.target === t) { UI.cart = null; render(); } return; }
   e.preventDefault();
-  act(a, { v: t.getAttribute('data-v'), d: t.getAttribute('data-d'), i: t.getAttribute('data-i'), idx: t.getAttribute('data-idx'), pid: t.getAttribute('data-pid'), store: t.getAttribute('data-store'), q: t.getAttribute('data-q') });
+  act(a, { v: t.getAttribute('data-v'), d: t.getAttribute('data-d'), i: t.getAttribute('data-i'), idx: t.getAttribute('data-idx'), pid: t.getAttribute('data-pid'), store: t.getAttribute('data-store'), q: t.getAttribute('data-q'), s: t.getAttribute('data-s') });
 });
 function cleanQtyInput(el) {
   const raw = el.value;
