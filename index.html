@@ -333,6 +333,10 @@ input[type=number]{-moz-appearance:textfield}
 .stmt tr.bold td{font-weight:800;border-bottom:1.5px solid var(--border)}
 .stmt td.bad{color:var(--bad)}
 
+.dashchart{margin:6px 0 10px}
+.dashchart .spark{width:100%;height:56px;display:block;margin-top:3px}
+.spark{overflow:visible}
+
 </style>
 </head>
 <body>
@@ -549,7 +553,7 @@ function cashFlow(G, days) {
 }
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 17:37 · 5b981512';
+const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 17:40 · 9b210df6';
 
 const CFG = {
   dayMs: 60000,
@@ -2282,6 +2286,7 @@ const svg = (k, s) => '<svg viewBox="0 0 24 24" width="' + (s || 18) + '" height
 
 const TABS = [
   ['home', 'الرئيسية', 'home'],
+  ['dash', 'لوحة الإدارة', 'home'],
   ['export', 'التصدير', 'export'],
   ['products', 'المنتجات والأسعار', 'products'],
   ['suppliers', 'الموردون', 'suppliers'],
@@ -2828,6 +2833,78 @@ function viewStore() {
 
 /* ---------- finance (FIX 4) ---------- *//* ---------- finance (FIX 4) ---------- */
 
+
+/* ---------- executive dashboard ---------- */
+function spark(vals, w, h, color) {
+  const n = vals.length;
+  if (!n) return '';
+  const max = Math.max(...vals, 1), min = Math.min(...vals, 0);
+  const span = Math.max(1, max - min);
+  const pts = vals.map((v, i) => {
+    const x = n === 1 ? w / 2 : (i / (n - 1)) * w;
+    const y = h - ((v - min) / span) * h;
+    return Math.round(x * 10) / 10 + ',' + Math.round(y * 10) / 10;
+  }).join(' ');
+  const zeroY = h - ((0 - min) / span) * h;
+  return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
+    '<line x1="0" y1="' + (Math.round(zeroY * 10) / 10) + '" x2="' + w + '" y2="' + (Math.round(zeroY * 10) / 10) + '" stroke="#dbe3f0" stroke-width="1" stroke-dasharray="3 3"/>' +
+    '<polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+}
+function viewDash() {
+  const hist = (G.history || []).slice(0, 20).reverse();
+  const nets = hist.map(h => h.net || 0);
+  const revs = hist.map(h => h.revenue || 0);
+  const is30 = incomeStatement(G, 30);
+  const bs = balanceSheet(G);
+  const cf = cashFlow(G, 30);
+  const staff = G.stores.reduce((a, s) => a + (s.staff || []).length, 0) + G.factories.reduce((a, f) => a + (f.workers || 0), 0) + (G.farm ? (G.farm.workers || 0) : 0);
+  const unitsStore = G.stores.reduce((a, s) => a + invUnits(s), 0);
+  const rawVal = rawValue(G);
+  const finVal = factoryProducts(G).reduce((a, p) => a + factoryFinished(G, p.id) * (PROD[p.id] ? PROD[p.id].marketPrice : 0), 0);
+  const storeVal = G.stores.reduce((a, s) => a + invValue(s) + deptValue(s), 0);
+  const byStore = (G.lastReport && G.lastReport.byStore) || {};
+  const storeRows = G.stores.map(s => {
+    const net = byStore[s.id];
+    return '<tr><td>' + s.name + '<small class="muted"> · ' + tierOf(s).name + '</small></td><td class="num">' + fmt(invUnits(s)) + '</td><td class="num ' + (net < 0 ? 'bad' : 'good') + '">' + (net === undefined ? '—' : money(net)) + '</td></tr>';
+  }).join('');
+  const factRows = G.factories.map(f => {
+    const def = FACT[f.type];
+    const ready = (f.finished || []).reduce((a, b) => a + b.qty, 0);
+    return '<tr><td>' + def.name.ar + '</td><td class="num">' + fmt(factoryCapacity(f)) + '</td><td class="num">' + fmt(ready) + '</td></tr>';
+  }).join('');
+  return [
+    '<section class="card"><h1>لوحة الإدارة</h1><p class="muted">كل رقم هنا مقروء من لعبتك دلوقتي — مش تقديرات.</p></section>',
+    '<section class="card"><h2>المؤشرات</h2><div class="grid2 tight">',
+    stat('صافي الثروة', money(netWorth(G))),
+    stat('الكاش', money(G.cash)),
+    stat('إيراد 30 يوم', money(is30.revenue)),
+    stat('صافي ربح 30 يوم', money(is30.net)),
+    stat('الموظفون', fmt(staff)),
+    stat('الفروع', G.stores.length),
+    stat('المصانع', G.factories.length),
+    stat('المزارع', G.farm ? 1 : 0),
+    '</div></section>',
+    '<section class="card"><h2>آخر ' + nets.length + ' يوم</h2>',
+    '<div class="dashchart"><span class="muted small">صافي الربح اليومي</span>' + spark(nets, 300, 56, '#15803d') + '</div>',
+    '<div class="dashchart"><span class="muted small">الإيراد اليومي</span>' + spark(revs, 300, 56, '#1e3a8a') + '</div>',
+    '<p class="muted small">أعلى صافي يوم ' + money(Math.max(...nets, 0)) + ' · أقل يوم ' + money(Math.min(...nets, 0)) + ' · متوسط ' + money(nets.length ? nets.reduce((a, b) => a + b, 0) / nets.length : 0) + '</p></section>',
+    '<section class="card"><h2>سلسلة الإمداد</h2>',
+    '<table class="stmt">',
+    '<tr><td>خام في المخزن</td><td class="num">' + money(rawVal) + '</td></tr>',
+    '<tr><td>إنتاج جاهز في المصانع</td><td class="num">' + money(finVal) + '</td></tr>',
+    '<tr><td>بضاعة على الرفوف</td><td class="num">' + money(storeVal) + ' · ' + fmt(unitsStore) + ' وحدة</td></tr>',
+    '</table></section>',
+    '<section class="card"><h2>المتاجر</h2><table class="stmt"><tr class="bold"><td>الفرع</td><td class="num">وحدات</td><td class="num">صافي أمس</td></tr>' + (storeRows || '<tr><td colspan="3" class="muted">مفيش فروع</td></tr>') + '</table></section>',
+    G.factories.length ? '<section class="card"><h2>المصانع</h2><table class="stmt"><tr class="bold"><td>المصنع</td><td class="num">طاقة/يوم</td><td class="num">جاهز</td></tr>' + factRows + '</table></section>' : '',
+    '<section class="card"><h2>المركز المالي</h2><table class="stmt">',
+    '<tr><td>إجمالي الأصول</td><td class="num">' + money(bs.totalAssets) + '</td></tr>',
+    '<tr><td>الالتزامات</td><td class="num bad">' + money(-bs.totalLiabilities) + '</td></tr>',
+    '<tr class="bold"><td>حقوق الملكية</td><td class="num">' + money(bs.totalEquity) + '</td></tr>',
+    '<tr><td>تدفق تشغيلي 30 يوم</td><td class="num ' + (cf.operating < 0 ? 'bad' : '') + '">' + money(cf.operating) + '</td></tr>',
+    '</table></section>'
+  ].join('');
+}
+
 /* ---------- economy: macro, pricing strategies, statements ---------- */
 function viewEconomy() {
   const m = G.macro || newMacro();
@@ -3325,7 +3402,7 @@ function viewExport() {
 }
 
 /* ---------- render ---------- *//* ---------- render ---------- */
-const VIEWS = { home: viewHome, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
+const VIEWS = { home: viewHome, dash: viewDash, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
 function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
@@ -3355,7 +3432,7 @@ function render() {
 }
 function renderKeep() { render(); }
 /* tab switches and cheap updates skip the header and the sheet */
-function renderTab() { renderNav(); renderView(); }
+function renderTab() { renderHeader(); renderNav(); renderView(); }
 
 /* ---------- actions ---------- */
 function act(a, ds) {
