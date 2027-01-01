@@ -552,8 +552,94 @@ function cashFlow(G, days) {
   };
 }
 
+/* ================= logistics: warehouses, cold chain, fleet ================= */
+const LOGI = {
+  warehouseCost: 60000, warehouseGrowth: 1.55, warehouseCap: 120000, warehouseRent: 220,
+  coldCost: 95000, coldCap: 60000, coldRent: 380,
+  truckCost: 18000, truckCap: 600, truckRun: 85,
+  rawBaseCap: 200000,
+  handlingPerUnit: 0.9
+};
+
+function newLogistics() {
+  return { warehouses: [], trucks: 0, deliveredToday: 0, transportToday: 0 };
+}
+function logiOf(G) { return G.logistics || (G.logistics = newLogistics()); }
+function warehouseCount(G, cold) { return logiOf(G).warehouses.filter(w => !!w.cold === !!cold).length; }
+function rawCap(G) {
+  const l = logiOf(G);
+  return LOGI.rawBaseCap + l.warehouses.filter(w => !w.cold).reduce((a, w) => a + w.cap, 0) + l.warehouses.filter(w => w.cold).reduce((a, w) => a + Math.round(w.cap * 0.5), 0);
+}
+function coldCap(G) {
+  return logiOf(G).warehouses.filter(w => w.cold).reduce((a, w) => a + w.cap, 0);
+}
+function nextWarehouseCost(G, cold) {
+  const n = warehouseCount(G, cold);
+  return Math.round((cold ? LOGI.coldCost : LOGI.warehouseCost) * Math.pow(LOGI.warehouseGrowth, n));
+}
+function buyWarehouse(G, cold) {
+  const cost = nextWarehouseCost(G, cold);
+  if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
+  G.cash = Math.round((G.cash - cost) * 100) / 100;
+  ledger(G, 'inv', cost, cold ? 'مخزن تبريد' : 'مخزن');
+  const l = logiOf(G);
+  l.warehouses.push({ id: uid('wh'), cold: !!cold, cap: cold ? LOGI.coldCap : LOGI.warehouseCap, day: G.day });
+  notify(G, 'good', (cold ? 'مخزن تبريد' : 'مخزن') + ' جديد اتفتح — سعة الخام بقت ' + fmt(rawCap(G)) + ' وحدة.');
+  save(G);
+  return { ok: true, cost };
+}
+function fleetCap(G) { return logiOf(G).trucks * LOGI.truckCap; }
+function buyTruck(G) {
+  const cost = LOGI.truckCost;
+  if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
+  G.cash = Math.round((G.cash - cost) * 100) / 100;
+  ledger(G, 'inv', cost, 'شاحنة');
+  logiOf(G).trucks += 1;
+  notify(G, 'good', 'شاحنة جديدة — الأسطول بقى ' + logiOf(G).trucks + ' شاحنة (' + fmt(fleetCap(G)) + ' وحدة/يوم).');
+  save(G);
+  return { ok: true, cost };
+}
+function sellTruck(G) {
+  const l = logiOf(G);
+  if (l.trucks <= 0) return { ok: false, error: 'مفيش شاحنات تتباع.' };
+  l.trucks -= 1;
+  const back = Math.round(LOGI.truckCost * 0.6);
+  G.cash += back;
+  ledger(G, 'inv', -back, 'بيع شاحنة');
+  save(G);
+  return { ok: true, back };
+}
+/* what delivery speed and fee the fleet buys on a supplier order */
+function deliveryEta(G, sup, units) {
+  const l = logiOf(G);
+  const base = sup.leadDays;
+  const cover = fleetCap(G) >= units;
+  const speed = cover ? Math.min(2, 1 + Math.floor(l.trucks / 3)) : 0;
+  return Math.max(0, base - speed);
+}
+function orderFee(G, sup, units) {
+  const l = logiOf(G);
+  const cover = fleetCap(G) >= units;
+  const cut = cover ? Math.min(0.4, l.trucks * 0.08) : 0;
+  return Math.round(sup.fee * (1 - cut) * eventFactors(G).feeMult * 100) / 100;
+}
+/* moving finished goods from a factory to the shelf costs a real transport fee,
+   cheaper per unit the bigger the fleet is */
+function transportFee(G, units) {
+  const l = logiOf(G);
+  const per = Math.max(0.15, LOGI.handlingPerUnit / (1 + l.trucks * 0.15));
+  return Math.round(units * per * (G.macro ? G.macro.fuel : 1) * 100) / 100;
+}
+/* daily cost of the whole logistics network */
+function logisticsDaily(G) {
+  const l = logiOf(G);
+  const rent = l.warehouses.reduce((a, w) => a + (w.cold ? LOGI.coldRent : LOGI.warehouseRent), 0);
+  const fuel = Math.round(l.trucks * LOGI.truckRun * (G.macro ? G.macro.fuel : 1));
+  return { rent, fuel, total: rent + fuel };
+}
+
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 17:40 · 9b210df6';
+const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 22:59 · 570537c9';
 
 const CFG = {
   dayMs: 60000,
@@ -762,6 +848,7 @@ function newGame() {
     events: [],
     competitorIndex: 1,
     macro: newMacro(),
+    logistics: newLogistics(),
     strategy: {},
     ledger: [],
     history: [],
@@ -1475,6 +1562,10 @@ function advanceDay(G) {
     rep.other += wages;
   }
 
+  // logistics: warehouse rent + fleet fuel
+  const logi = logisticsDaily(G);
+  if (logi.total) { G.cash -= logi.total; rep.other += logi.total; rep.logistics = logi.total; }
+
   // loan
   if (G.loan) {
     const pay = Math.min(G.loan.daily, G.loan.balance);
@@ -1658,7 +1749,7 @@ function placeOrder(G, supId, items, storeId, silent) {
   }
   if (sub < sup.minOrder) return { ok: false, error: 'الطلب أقل من الحد الأدنى للمورد (' + money(sup.minOrder) + ').' };
   const disc = sub >= sup.bulkAt ? sub * sup.bulkDiscount : 0;
-  const total = Math.round((sub - disc + supplierFee(G, supId)) * 100) / 100;
+  const total = Math.round((sub - disc + orderFee(G, sup, units)) * 100) / 100;
   if (total > G.cash) return { ok: false, error: 'الكاش مش كفاية.' };
   const store = storeById(G, storeId);
   if (invTotal(store) + pendingUnitsFor(G, store.id) + units > storeCap(store)) {
@@ -1667,14 +1758,15 @@ function placeOrder(G, supId, items, storeId, silent) {
   G.cash = Math.round((G.cash - total) * 100) / 100;
   const rr = rngOf(G.seed ^ (G.day * 31 + units));
   const delay = rr() > sup.reliability ? 1 : 0;
+  const etaDay = G.day + Math.max(0, deliveryEta(G, sup, units) + delay);
   G.orders.push({
     id: uid('po'), supplierId: supId, storeId: store.id, items: rows, total,
-    placedDay: G.day, etaDay: G.day + sup.leadDays + delay, received: false
+    placedDay: G.day, etaDay, received: false
   });
   G.stats.totalOrders++;
   checkObjectives(G);
   save(G);
-  return { ok: true, total, etaDay: G.day + sup.leadDays + delay };
+  return { ok: true, total, etaDay };
 }
 function pendingUnitsForProduct(G, storeId, pid) {
   return G.orders.filter(o => !o.received && o.storeId === storeId)
@@ -2056,6 +2148,10 @@ function deliverGroup(G, key) {
     if (left <= 0) break;
     const take = Math.min(left, b.qty);
     if (take <= 0) continue;
+    const tFee = transportFee(G, take);
+    if (tFee > G.cash) return { ok: false, error: 'مش معاك نقل كفاية (' + money(tFee) + ') — قلل الكمية.' };
+    G.cash = Math.round((G.cash - tFee) * 100) / 100;
+    ledger(G, 'op', tFee, 'نقل للمتجر');
     addToStore(store, rc.output, take, b.unitCost, p.shelfLife ? G.day + p.shelfLife : 0);
     cost += take * b.unitCost;
     moved += take;
@@ -2105,6 +2201,10 @@ function deliverFinished(G, idx, batchId) {
   if (invTotal(store) + pendingUnitsFor(G, store.id) + b.qty > storeCap(store)) {
     return { ok: false, error: 'مخزن ' + store.name + ' مش هيكفي — وسّع الرفوف أو بيعها بالجملة.' };
   }
+  const fee = transportFee(G, b.qty);
+  if (fee > G.cash) return { ok: false, error: 'مش معاك نقل كفاية (' + money(fee) + ').' };
+  G.cash = Math.round((G.cash - fee) * 100) / 100;
+  ledger(G, 'op', fee, 'نقل للمتجر');
   addToStore(store, rc.output, b.qty, b.unitCost, p.shelfLife ? G.day + p.shelfLife : 0);
   f.finished = f.finished.filter(x => x.id !== batchId);
   notify(G, 'good', 'نقلت ' + b.qty + ' ' + rc.name.ar + ' لمخزن ' + store.name + '.');
@@ -2198,6 +2298,9 @@ function buyRaw(G, rawId, qty) {
   const r = RAW[rawId];
   if (!r || !(qty > 0)) return { ok: false, error: 'كمية غير صحيحة.' };
   const cost = r.price * qty;
+  const have = G.rawStock[rawId] || 0;
+  const cap = rawCap(G);
+  if (have + qty > cap) return { ok: false, error: 'المخزن مش هيكفي (' + fmt(have + qty) + ' من ' + fmt(cap) + ') — افتح مخزن جديد من تاب اللوجستيات.' };
   if (G.cash < cost) return { ok: false, error: 'الكاش مش كفاية.' };
   G.cash -= cost;
   ledger(G, 'op', cost, 'شراء خام');
@@ -2259,6 +2362,7 @@ function load() {
     if (!G.exports) G.exports = newExports();
     if (G.exports && G.exports.offers) G.exports.offers = G.exports.offers.filter(o => o.factoryType);
     if (!G.macro) G.macro = newMacro();
+    if (!G.logistics) G.logistics = newLogistics();
     if (!G.strategy) G.strategy = {};
     if (!G.ledger) G.ledger = [];
     if (!G.prices) G.prices = {};
@@ -2296,6 +2400,7 @@ const TABS = [
   ['finance', 'البنك والتقارير', 'finance'],
   ['expansion', 'التوسّع', 'expansion'],
   ['farms', 'المزارع', 'farms'],
+  ['logistics', 'اللوجستيات', 'suppliers'],
   ['factories', 'المصانع', 'factories'],
   ['goals', 'الأهداف', 'goals'],
   ['settings', 'الإعدادات', 'settings']
@@ -2833,6 +2938,52 @@ function viewStore() {
 
 /* ---------- finance (FIX 4) ---------- *//* ---------- finance (FIX 4) ---------- */
 
+
+
+/* ---------- logistics ---------- */
+function viewLogistics() {
+  const l = logiOf(G);
+  const cap = rawCap(G);
+  const used = Object.values(G.rawStock || {}).reduce((a, b) => a + b, 0);
+  const daily = logisticsDaily(G);
+  const fee1000 = transportFee(G, 1000);
+  const supRows = SUPPLIERS.map(sp => {
+    const eta = deliveryEta(G, sp, 1000);
+    return '<tr><td>' + sp.name.ar + '</td><td class="num">' + sp.leadDays + ' يوم</td><td class="num ' + (eta < sp.leadDays ? 'good' : '') + '">' + eta + ' يوم</td><td class="num">' + money(orderFee(G, sp, 1000)) + '</td></tr>';
+  }).join('');
+  const whRows = l.warehouses.length ? l.warehouses.map((w, i) =>
+    '<tr><td>' + (w.cold ? 'مخزن تبريد' : 'مخزن جاف') + ' ' + (i + 1) + '</td><td class="num">' + fmt(w.cap) + '</td><td class="num">' + money(w.cold ? 380 : 220) + '/يوم</td></tr>').join('')
+    : '<tr><td colspan="3" class="muted">مفيش مخازن — سعة الخام الافتراضية ' + fmt(LOGI.rawBaseCap) + ' وحدة.</td></tr>';
+  const rep = G.lastReport;
+  return [
+    '<section class="card"><h1>اللوجستيات</h1><p class="muted">المخازن بتحدد سعة الخام، والأسطول بيحدد سرعة التوريد وتكلفة النقل. كل رقم هنا بيتخصم من كاشك فعلًا.</p></section>',
+    '<section class="card"><h2>الشبكة</h2><div class="grid2 tight">',
+    stat('سعة الخام', fmt(used) + ' / ' + fmt(cap)),
+    stat('سعة التبريد', fmt(coldCap(G))),
+    stat('الشاحنات', l.trucks + ' · ' + fmt(fleetCap(G)) + ' وحدة/يوم'),
+    stat('تكلفة يومية', money(daily.total)),
+    '</div>',
+    '<p class="muted small">إيجار المخازن ' + money(daily.rent) + ' + سولار الأسطول ' + money(daily.fuel) + ' في اليوم، وبيتحسبوا مع المصروفات كل يوم.</p>',
+    '<div class="rowgap">',
+    '<button class="btn sm" data-a="buywh" data-v="dry">مخزن · ' + fmt(nextWarehouseCost(G, false)) + '</button>',
+    '<button class="btn sm" data-a="buywh" data-v="cold">مخزن تبريد · ' + fmt(nextWarehouseCost(G, true)) + '</button>',
+    '<button class="btn sm primary" data-a="buytruck">شاحنة · ' + fmt(LOGI.truckCost) + '</button>',
+    l.trucks ? '<button class="btn sm" data-a="selltruck">بيع شاحنة</button>' : '',
+    '</div></section>',
+    '<section class="card"><h2>المخازن</h2><table class="stmt"><tr class="bold"><td>المخزن</td><td class="num">سعة</td><td class="num">إيجار</td></tr>' + whRows + '</table></section>',
+    '<section class="card"><h2>التوريد</h2>',
+    '<table class="stmt"><tr class="bold"><td>المورد</td><td class="num">المدة الأساسية</td><td class="num">مع أسطولك</td><td class="num">مصاريف طلب</td></tr>' + supRows + '</table>',
+    '<p class="muted small">نقل 1,000 وحدة من مصنع للمتجر يكلّف دلوقتي ' + money(fee1000) + ' — كل شاحنة بتخفّض تكلفة الوحدة.</p></section>',
+    '<section class="card"><h2>حركة النهاردة</h2><table class="stmt">',
+    '<tr><td>حصاد من المزارع</td><td class="num">' + fmt((rep && rep.harvested) || 0) + '</td></tr>',
+    '<tr><td>إنتاج من المصانع</td><td class="num">' + fmt((rep && rep.produced) || 0) + '</td></tr>',
+    '<tr><td>اتباع من الرفوف</td><td class="num">' + fmt((rep && rep.unitsSold) || 0) + '</td></tr>',
+    '<tr><td>تكلفة لوجستيات النهاردة</td><td class="num">' + money((rep && rep.logistics) || 0) + '</td></tr>',
+    '</table>',
+    G.factories.length ? '<p class="muted small">الإنتاج الجاهز في المصانع بيتنقل من تاب المصانع، وكل نقلة عليها مصاريف نقل حسب الأسطول.</p>' : '',
+    '</section>'
+  ].join('');
+}
 
 /* ---------- executive dashboard ---------- */
 function spark(vals, w, h, color) {
@@ -3402,7 +3553,7 @@ function viewExport() {
 }
 
 /* ---------- render ---------- *//* ---------- render ---------- */
-const VIEWS = { home: viewHome, dash: viewDash, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
+const VIEWS = { home: viewHome, dash: viewDash, logistics: viewLogistics, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
 function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
@@ -3441,6 +3592,9 @@ function act(a, ds) {
     case 'tab': UI.tab = v; G.settings.lastTab = v; if (v !== 'store') UI.storeView = null; if (v === 'export') markExportsSeen(); renderTab(); break;
     case 'speed': G.speed = +v; render(); if (G.speed > 0) startClock(); else stopClock(); break;
     case 'nextday': G.progress = 0; advanceDay(G); render(); lastPct = -1; break;
+    case 'buywh': { const r = buyWarehouse(G, v === 'cold'); if (!r.ok) toast(r.error, 'bad'); else toast('اتفتح المخزن', 'good'); render(); break; }
+    case 'buytruck': { const r = buyTruck(G); if (!r.ok) toast(r.error, 'bad'); else toast('شاحنة جديدة في الأسطول', 'good'); render(); break; }
+    case 'selltruck': { const r = sellTruck(G); if (!r.ok) toast(r.error, 'bad'); else toast('اتباعت بـ ' + money(r.back), 'good'); render(); break; }
     case 'setstrat': { const r = setStrategy(G, v, ds.s); if (!r.ok) toast(r.error, 'bad'); else { toast(STRAT[ds.s].short + ' · السعر بقى ' + money(r.price), 'good'); render(); } break; }
     case 'ecostrat': UI.ecoStrat = v; render(); break;
     case 'applyall': { const r = applyAllPrices(G, v || 'cost'); toast('اتظبط سعر ' + r.count + ' منتج على «' + STRAT[v || 'cost'].short + '»', 'good'); render(); break; }
@@ -3766,7 +3920,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
   window.SOUQ = { FACTORIES, RAWS, RECIPES, PRODUCTS, FACT, RECIPE, RAW, PROD, G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, jobRemaining, jobEta, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, finishedGroups, groupValue, deliverGroup, sellGroup, deliverAllGroups, sellAllGroups, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, exportPlan, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
-  Object.assign(window.SOUQ, { TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
+  Object.assign(window.SOUQ, { buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
 </script>
