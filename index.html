@@ -638,8 +638,50 @@ function logisticsDaily(G) {
   return { rent, fuel, total: rent + fuel };
 }
 
+/* ================= international trade: currencies, duties, lanes ================= */
+function fxOf(G) { return G.fx || (G.fx = {}); }
+/* EGP per one unit of the destination currency, drifting a little every day */
+function fxRate(G, countryId) {
+  const c = EXPORT_COUNTRIES.find(x => x.id === countryId);
+  if (!c) return 1;
+  const move = fxOf(G)[countryId] || 1;
+  return Math.round(c.rate * move * 1000) / 1000;
+}
+function fxChange(G, countryId) {
+  const m = fxOf(G)[countryId] || 1;
+  return Math.round((m - 1) * 1000) / 10;
+}
+function stepFx(G, rnd) {
+  const r = rnd || Math.random;
+  const fx = fxOf(G);
+  const crisis = (G.events || []).some(e => ['currency', 'inflation'].includes(e.key) && e.endDay >= G.day);
+  for (const c of EXPORT_COUNTRIES) {
+    const cur = fx[c.id] || 1;
+    const drift = (r() - 0.5) * 0.008 + (crisis ? -0.004 : 0);
+    fx[c.id] = Math.round(clamp(cur + drift, 0.9, 1.12) * 1e4) / 1e4;
+  }
+  return fx;
+}
+/* freight on a lane: per-unit rate x units x fuel, cheaper with a bigger fleet */
+function laneFreight(G, countryId, units) {
+  const c = EXPORT_COUNTRIES.find(x => x.id === countryId);
+  if (!c) return 0;
+  const l = logiOf(G);
+  const fuel = G.macro ? G.macro.fuel : 1;
+  const fleet = 1 + l.trucks * 0.06;
+  return Math.round(units * (c.freight || 6) * fuel / fleet * 100) / 100;
+}
+function laneOf(G, countryId) {
+  const c = EXPORT_COUNTRIES.find(x => x.id === countryId);
+  if (!c) return null;
+  return {
+    id: c.id, name: c.name, cur: c.cur, curName: c.curName, rate: fxRate(G, c.id), change: fxChange(G, c.id),
+    duty: c.duty, days: c.days, freightPerUnit: Math.round(laneFreight(G, c.id, 1) * 100) / 100
+  };
+}
+
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 22:59 · 570537c9';
+const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 23:04 · 6817cf46';
 
 const CFG = {
   dayMs: 60000,
@@ -1106,17 +1148,19 @@ function addToStore(store, pid, qty, unitCost, expiryDay) {
 
 /* ---------- export orders ---------- */
 const EXPORT_COUNTRIES = [
-  { id: 'sa', name: 'السعودية', prem: 0.06, shipF: 1.0, days: 4 },
-  { id: 'ae', name: 'الإمارات', prem: 0.08, shipF: 1.05, days: 5 },
-  { id: 'kw', name: 'الكويت', prem: 0.07, shipF: 1.0, days: 5 },
-  { id: 'qa', name: 'قطر', prem: 0.09, shipF: 1.05, days: 6 },
-  { id: 'jo', name: 'الأردن', prem: 0.03, shipF: 0.7, days: 3 },
-  { id: 'ly', name: 'ليبيا', prem: 0.02, shipF: 0.75, days: 3 },
-  { id: 'sd', name: 'السودان', prem: 0.01, shipF: 0.7, days: 3 },
-  { id: 'tr', name: 'تركيا', prem: 0.05, shipF: 1.1, days: 6 },
-  { id: 'it', name: 'إيطاليا', prem: 0.1, shipF: 1.35, days: 9 },
-  { id: 'de', name: 'ألمانيا', prem: 0.11, shipF: 1.4, days: 10 },
-  { id: 'uk', name: 'بريطانيا', prem: 0.12, shipF: 1.45, days: 11 }
+  { id: 'sa', name: 'السعودية', prem: 0.06, shipF: 1.0, days: 4, cur: 'SAR', curName: 'ريال سعودي', rate: 13.0, duty: 0.05, freight: 5 },
+  { id: 'ae', name: 'الإمارات', prem: 0.08, shipF: 1.05, days: 5, cur: 'AED', curName: 'درهم إماراتي', rate: 13.2, duty: 0.05, freight: 5.5 },
+  { id: 'kw', name: 'الكويت', prem: 0.07, shipF: 1.0, days: 5, cur: 'KWD', curName: 'دينار كويتي', rate: 158, duty: 0.04, freight: 5.5 },
+  { id: 'qa', name: 'قطر', prem: 0.09, shipF: 1.05, days: 6, cur: 'QAR', curName: 'ريال قطري', rate: 13.3, duty: 0.05, freight: 6 },
+  { id: 'jo', name: 'الأردن', prem: 0.03, shipF: 0.7, days: 3, cur: 'JOD', curName: 'دينار أردني', rate: 68, duty: 0.12, freight: 4 },
+  { id: 'ly', name: 'ليبيا', prem: 0.02, shipF: 0.75, days: 3, cur: 'LYD', curName: 'دينار ليبي', rate: 10.2, duty: 0.1, freight: 4 },
+  { id: 'sd', name: 'السودان', prem: 0.01, shipF: 0.7, days: 3, cur: 'SDG', curName: 'جنيه سوداني', rate: 0.85, duty: 0.15, freight: 3.5 },
+  { id: 'tr', name: 'تركيا', prem: 0.05, shipF: 1.1, days: 6, cur: 'TRY', curName: 'ليرة تركية', rate: 1.5, duty: 0.1, freight: 7 },
+  { id: 'cn', name: 'الصين', prem: 0.04, shipF: 1.3, days: 12, cur: 'CNY', curName: 'يوان صيني', rate: 7.1, duty: 0.08, freight: 9 },
+  { id: 'it', name: 'إيطاليا', prem: 0.1, shipF: 1.35, days: 9, cur: 'EUR', curName: 'يورو', rate: 53, duty: 0.09, freight: 11 },
+  { id: 'de', name: 'ألمانيا', prem: 0.11, shipF: 1.4, days: 10, cur: 'EUR', curName: 'يورو', rate: 53, duty: 0.09, freight: 11.5 },
+  { id: 'uk', name: 'بريطانيا', prem: 0.12, shipF: 1.45, days: 11, cur: 'GBP', curName: 'جنيه إسترليني', rate: 62, duty: 0.1, freight: 12 },
+  { id: 'us', name: 'أمريكا', prem: 0.14, shipF: 1.5, days: 14, cur: 'USD', curName: 'دولار', rate: 49, duty: 0.07, freight: 13 }
 ];
 const EXPORT_MIN_DAY = 12;
 const EXPORT_DEPOSIT = 0.28;
@@ -1193,6 +1237,7 @@ function makeExportOffer(G) {
   const quality = f.quality || 0;
   const qualityMult = 1 + 0.04 * quality;                 // every quality level adds 4% on the export price
   const unitPrice = Math.max(1, Math.round(product.marketPrice * prem * qualityMult));
+  const fx = fxRate(G, country.id);
   const cap = Math.max(1, factoryCapacity(f));
   // size the order to his factory throughput and to his size
   const byProduction = cap * (8 + r() * 6);
@@ -1203,6 +1248,7 @@ function makeExportOffer(G) {
   return {
     id: uid('ex'), countryId: country.id, productId: product.id, factoryIdx: pick.factoryIdx, factoryType: pick.factoryType,
     qty, unitPrice, quality, qualityMult, shipCost, transitDays: country.days, createdDay: G.day,
+    cur: country.cur, rate: fx, unitFx: Math.round((unitPrice / fx) * 100) / 100, duty: country.duty,
     expiresDay: G.day + 10, deadlineDay: G.day + country.days + 3 + Math.floor(r() * 4), seen: false
   };
 }
@@ -1229,6 +1275,15 @@ function exportMoney(o) {
   const total = o.qty * o.unitPrice;
   const deposit = Math.round(total * EXPORT_DEPOSIT);
   return { total, deposit, balance: total - deposit };
+}
+/* what the shipment actually pays when it lands: the contract is priced in the
+   destination currency, converted at the rate of the day it arrives, minus duty */
+function exportPayout(G, s) {
+  const c = EXP(s.countryId);
+  const fx = s.rateNow || fxRate(G, s.countryId);
+  const gross = s.qty * (s.unitFx || (s.unitPrice / fx)) * fx;
+  const duty = gross * (s.duty !== undefined ? s.duty : (c.duty || 0));
+  return { gross: Math.round(gross * 100) / 100, duty: Math.round(duty * 100) / 100, net: Math.round((gross - duty) * 100) / 100 };
 }
 function exportPlan(G, o) {
   const have = factoryFinished(G, o.productId).qty;
@@ -1268,6 +1323,7 @@ function acceptExport(G, offerId) {
   const ship = {
     id: o.id, countryId: o.countryId, productId: o.productId, factoryType: o.factoryType, factoryIdx: plan.factoryIdx,
     qty: o.qty, needQty: o.qty, collected: Math.min(plan.have, o.qty), unitPrice: o.unitPrice, shipCost: o.shipCost,
+    cur: o.cur, unitFx: o.unitFx, rate0: o.rate, duty: o.duty,
     total: pay.total, deposit: pay.deposit, balance: pay.balance,
     transitDays: o.transitDays, acceptedDay: G.day, deadlineDay: plan.deadline,
     status: missing > 0 ? 'producing' : 'sailing',
@@ -1320,8 +1376,10 @@ function settleExports(G) {
     }
     if (s.arriveDay > G.day) { keep.push(s); continue; }
     const onTime = G.day <= s.deadlineDay;
-    const gross = s.balance !== undefined ? s.balance : s.qty * s.unitPrice;
-    const cash = Math.round((onTime ? gross : gross * 0.6) * 100) / 100;
+    s.rateNow = fxRate(G, s.countryId);
+    const pay = exportPayout(G, s);
+    const gross = pay.net;
+    const cash = Math.round(((onTime ? gross : gross * 0.6) - (s.deposit || 0)) * 100) / 100;
     G.cash = Math.round((G.cash + cash) * 100) / 100;
     X.totalRevenue += cash;
     X.totalProfit += cash - s.shipCost;
@@ -1357,6 +1415,7 @@ function advanceDay(G) {
   const r = rngOf(G.seed ^ (G.day * 2654435761));
   G.competitorIndex = Math.round(clamp(G.competitorIndex + (r() - 0.5) * 0.02, 0.9, 1.08) * 1000) / 1000;
   rep.macro = { ...stepMacro(G, r) };
+  stepFx(G, r);
   if (G.day >= 3 && G.events.length < 2 && r() < 0.22) {
     const keys = Object.keys(EVENTS);
     const key = keys[Math.floor(r() * keys.length)];
@@ -3464,6 +3523,16 @@ function viewSettings() {
 /* ---------- export orders ---------- */
 function exportPending() { return (G.exports && G.exports.offers) ? G.exports.offers.length : 0; }
 function markExportsSeen() { if (G.exports && G.exports.offers) G.exports.offers.forEach(o => { o.seen = true; }); }
+function laneTable() {
+  const rows = EXPORT_COUNTRIES.map(c => {
+    const l = laneOf(G, c.id);
+    const ch = l.change;
+    return '<tr><td>' + c.name + '</td><td class="num">' + l.cur + '</td><td class="num">' + fmt1(l.rate) + '</td><td class="num ' + (ch < 0 ? 'bad' : 'good') + '">' + (ch > 0 ? '+' : '') + fmt1(ch) + '%</td><td class="num">' + Math.round(l.duty * 100) + '%</td><td class="num">' + fmt1(l.freightPerUnit) + '</td><td class="num">' + l.days + ' يوم</td></tr>';
+  }).join('');
+  return '<section class="card"><h2>خطوط التصدير والعملات</h2>' +
+    '<table class="stmt"><tr class="bold"><td>الدولة</td><td class="num">العملة</td><td class="num">الصرف</td><td class="num">تغيّر اليوم</td><td class="num">جمارك</td><td class="num">شحن/وحدة</td><td class="num">مدة</td></tr>' + rows + '</table>' +
+    '<p class="muted small">السعر بيتحسب بعملة الدولة وقت التعاقد، وبيتحول لجنيه بسعر الصرف يوم الوصول — لو العملة نزلت خلال الشحن بتقبض أقل. الشحن بيبقى أرخص لما أسطولك يكبر.</p></section>';
+}
 function viewExport() {
   const X = G.exports || newExports();
   markExportsSeen();
@@ -3482,6 +3551,7 @@ function viewExport() {
       '<section class="card exportcard">',
       '<div class="row-between"><div><h2>' + c.name + '</h2><small class="muted">' + fmt(o.qty) + ' عبوة × ' + p.name + '</small></div>' + chip('لحد يوم ' + o.expiresDay, 'warn') + '</div>',
       '<p class="muted small">من مصنع: <b>' + fname + '</b>' + (fin.parts.length ? ' · جاهز عندك ' + fmt(fin.qty) + ' عبوة' : ' · لسه مفيش إنتاج جاهز') + '</p>',
+      '<p class="muted small">العقد بالعملة: <b>' + fmt1(o.unitFx || (o.unitPrice / (o.rate || 1))) + ' ' + (o.cur || EXP(o.countryId).cur) + '</b> للوحدة · سعر الصرف النهاردة ' + fmt1(o.rate || 1) + ' ج.م · جمارك ' + Math.round((o.duty || 0) * 100) + '٪ تُخصم عند الوصول · شحن ' + fmt1(laneFreight(G, o.countryId, 1)) + ' ج.م للوحدة.</p>',
       '<div class="grid2 tight">',
       stat('سعر الوحدة', money(o.unitPrice), 'good'),
       stat('على جودة', (o.quality || 0) + (o.qualityMult ? ' · +' + Math.round((o.qualityMult - 1) * 100) + '%' : ''), (o.quality || 0) > 0 ? 'good' : ''),
@@ -3548,7 +3618,8 @@ function viewExport() {
     (pending || !made.length) ? offers : '<section class="card"><p class="muted">مفيش عروض جديدة دلوقتي. العروض بتوصل كل كام يوم — وكل ما مصانعك تنتج أكتر، العروض تكبر.</p></section>',
     (producing ? '<section class="card"><h2>مقبول — بيتنفّذ</h2>' + producing + '</section>' : ''),
     '<section class="card"><h2>شحنات في الطريق</h2>' + (ships || '<p class="muted">مفيش شحنات متحركة.</p>') + '</section>',
-    done ? '<section class="card"><h2>آخر الشحنات اللي وصلت</h2>' + done + '</section>' : ''
+    done ? '<section class="card"><h2>آخر الشحنات اللي وصلت</h2>' + done + '</section>' : '',
+    laneTable()
   ].join('');
 }
 
@@ -3920,7 +3991,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
   window.SOUQ = { FACTORIES, RAWS, RECIPES, PRODUCTS, FACT, RECIPE, RAW, PROD, G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, jobRemaining, jobEta, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, finishedGroups, groupValue, deliverGroup, sellGroup, deliverAllGroups, sellAllGroups, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, exportPlan, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
-  Object.assign(window.SOUQ, { buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
+  Object.assign(window.SOUQ, { exportPayout, fxRate, laneOf, laneFreight, stepFx, buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
 })();
 
 </script>
