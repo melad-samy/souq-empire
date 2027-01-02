@@ -1212,7 +1212,7 @@ function shippingOptions(G, offer) {
 }
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 02 Jan 03:17 · 8484e958';
+const BUILD = 'souq-empire v1.0 · rebuild · 02 Jan 03:23 · 06bc9e8b';
 
 const CFG = {
   dayMs: 60000,
@@ -1995,6 +1995,7 @@ function settleExports(G) {
     const cash = Math.round(((onTime ? gross : gross * 0.6) - (s.deposit || 0)) * 100) / 100;
     G.cash = Math.round((G.cash + cash) * 100) / 100;
     X.totalRevenue += cash;
+    { const wl2 = wholesaleLedger(G); wl2.revenue += cash; wl2.exportRev = (wl2.exportRev || 0) + cash; }
     X.unitsByCountry = X.unitsByCountry || {};
     X.unitsByCountry[s.countryId] = (X.unitsByCountry[s.countryId] || 0) + (s.qty || 0);
     X.totalProfit += cash - s.shipCost;
@@ -2021,6 +2022,7 @@ function advanceDay(G) {
   const rep = {
     day: G.day + 1, revenue: 0, cogs: 0, waste: 0, rent: 0, utilities: 0, salaries: 0,
     loanPay: 0, interest: 0, other: 0, handling: 0, net: 0, unitsSold: 0, demandTotal: 0, stockouts: 0, byStore: {},
+    wholesale: 0, wholesaleQty: 0, exportRev: 0,
     cashStart: G.cash, macro: null
   };
   G.day++;
@@ -2098,7 +2100,7 @@ function advanceDay(G) {
         G.finishedLog.unshift({ productId: rc.output, qty: outQty, day: G.day, factoryType: f.type, sold: !!f.autoSell });
         if (G.finishedLog.length > 15) G.finishedLog.length = 15;
         if (f.autoSell) {
-          const cash = finishedValue(batch, 'wholesale');
+          const cash = bookWholesale(G, batch);
           G.cash += cash;
           notify(G, 'good', 'البيع التلقائي: اتباع ' + outQty + ' ' + rc.name.ar + ' بالجملة بـ ' + money(cash) + '.');
         } else {
@@ -2116,7 +2118,7 @@ function advanceDay(G) {
       const outQty = Math.round(job.qty * (1 + 0.08 * (f.quality || 0)));
       const batch = { id: job.id, recipeId: job.recipeId, qty: outQty, unitCost: Math.round((job.unitCost * job.qty / Math.max(1, outQty)) * 100) / 100, quality: f.quality || 0, day: G.day };
       G.stats.factoryUnits += outQty;
-      if (f.autoSell) G.cash += finishedValue(batch, 'wholesale');
+      if (f.autoSell) G.cash += bookWholesale(G, batch);
       else f.finished.push(batch);
     }
     f.jobs = f.jobs.filter(j => !j.done);
@@ -2271,6 +2273,17 @@ function advanceDay(G) {
   }
   if ((G.whDebt || []).length) payWarehouseDebts(G, rep);
   if (G.promo && G.promo.endDay < G.day) { G.promo = null; }
+
+  // wholesale from the factories lands in the same day's revenue and profit
+  const wl = G.wholesaleToday;
+  if (wl && (wl.revenue || wl.cogs)) {
+    rep.revenue += wl.revenue;
+    rep.cogs += wl.cogs;
+    rep.wholesale = wl.revenue;
+    rep.wholesaleQty = wl.qty;
+    rep.exportRev = wl.exportRev || 0;
+    G.wholesaleToday = { revenue: 0, cogs: 0, qty: 0 };
+  }
 
   const taxHit = (G.events || []).some(e => e.key === 'taxHike' && e.endDay >= G.day) ? Math.round(rep.revenue * 0.03) : 0;
   if (taxHit) { rep.other += taxHit; rep.tax = taxHit; }
@@ -2909,7 +2922,7 @@ function sellGroup(G, key) {
   if (!lots.length) return { ok: false, error: 'مفيش إنتاج جاهز للصنف ده.' };
   let cash = 0, qty = 0;
   for (const { idx, b } of lots) {
-    cash += finishedValue(b, 'wholesale');
+    cash += bookWholesale(G, b);
     qty += b.qty;
     const f = G.factories[idx];
     f.finished = f.finished.filter(x => x.id !== b.id);
@@ -2950,13 +2963,28 @@ function deliverFinished(G, idx, batchId) {
   save(G);
   return { ok: true, qty: b.qty };
 }
+/* Wholesale sales from the factories are real revenue: they are collected
+   into the day's report so the daily profit and the income statement agree
+   with the cash. */
+function wholesaleLedger(G) {
+  if (!G.wholesaleToday) G.wholesaleToday = { revenue: 0, cogs: 0, qty: 0 };
+  return G.wholesaleToday;
+}
+function bookWholesale(G, batch) {
+  const cash = finishedValue(batch, 'wholesale');
+  const w = wholesaleLedger(G);
+  w.revenue += cash;
+  w.cogs += Math.round((batch.unitCost || 0) * batch.qty * 100) / 100;
+  w.qty += batch.qty;
+  return cash;
+}
 function sellFinished(G, idx, batchId) {
   const f = G.factories[idx];
   if (!f || !f.finished) return { ok: false, error: 'مفيش إنتاج جاهز.' };
   const b = f.finished.find(x => x.id === batchId);
   if (!b) return { ok: false, error: 'الدفعة مش موجودة.' };
   const rc = RECIPE[b.recipeId];
-  const cash = finishedValue(b, 'wholesale');
+  const cash = bookWholesale(G, b);
   G.cash += cash;
   f.finished = f.finished.filter(x => x.id !== batchId);
   notify(G, 'good', 'بعت ' + b.qty + ' ' + rc.name.ar + ' بالجملة بـ ' + money(cash) + '.');
@@ -3389,6 +3417,8 @@ function viewHome() {
     '<section class="card"><div class="row-between"><h2>ملخص آخر يوم</h2>' + (rep ? chip('يوم ' + rep.day) : '') + '</div>' + (rep ? [
       '<div class="pl">',
       plRow('الإيرادات', rep.revenue),
+      (rep.wholesale ? plRow('منها جملة المصانع', rep.wholesale) : ''),
+      (rep.exportRev ? plRow('منها تصدير (صافي)', rep.exportRev) : ''),
       plRow('تكلفة البضاعة المباعة', -rep.cogs),
       plRow('تلف', -rep.waste),
       plRow('إيجار', -rep.rent),
@@ -3397,6 +3427,7 @@ function viewHome() {
       plRow('أقساط القرض', -rep.loanPay),
       plRow('صافي الربح', rep.net, true),
       '</div>',
+      (rep.wholesale ? '<p class="muted small">من الإيراد: ' + shortNum(rep.wholesale) + ' ج.م جملة مصانع (' + fmt(rep.wholesaleQty || 0) + ' وحدة)' + (rep.exportRev ? ' ومنها ' + shortNum(rep.exportRev) + ' تصدير' : '') + ' — كله داخل في صافي الربح.</p>' : ''),
       '<p class="muted small">' + fmt(rep.unitsSold) + ' وحدة مباعة · الطلب المتوقع ' + fmt(rep.demandTotal) + ' · نفد ' + rep.stockouts + ' صنف</p>'
     ].join('') : '<p class="muted">لسه مفيش مبيعات — شغّل اليوم أو اضغط «اليوم التالي».</p>') + '</section>',
     '<section class="card"><h2>صافي الربح آخر 14 يوم</h2>' + netTrend() + '</section>',
@@ -4165,6 +4196,7 @@ function viewFinance() {
     '</section>',
     '<section class="card"><h2>قائمة الدخل — آخر 7 أيام</h2><div class="pl">',
     plRow('الإيرادات', sum('revenue')),
+    plRow('منها جملة المصانع', last7.reduce((a, r) => a + (r.wholesale || 0), 0)),
     plRow('تكلفة البضاعة المباعة', -sum('cogs')),
     plRow('تلف', -sum('waste')),
     plRow('إيجار', -sum('rent')),
