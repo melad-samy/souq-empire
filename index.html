@@ -337,6 +337,18 @@ input[type=number]{-moz-appearance:textfield}
 .dashchart .spark{width:100%;height:56px;display:block;margin-top:3px}
 .spark{overflow:visible}
 
+.shipopts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.shipopts .btn{width:100%}
+.btn.off{opacity:.55}
+
+.contlist{border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;margin:8px 0;background:var(--surface2)}
+.controw{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px dashed var(--border)}
+.controw:last-child{border-bottom:none}
+
+.paymodes{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.paymodes .echip{font-size:11.5px;padding:6px 9px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--ink)}
+.paymodes .echip.on{background:var(--green);color:#fff;border-color:var(--green)}
+
 </style>
 </head>
 <body>
@@ -553,8 +565,23 @@ function cashFlow(G, days) {
 }
 
 /* ================= logistics: warehouses, cold chain, fleet ================= */
+/* Warehouses are bought by type and kept as counts, not one object each: the
+   late game can hold hundreds of thousands of them and the engine only ever
+   touches seven numbers. */
+const WH_TYPES = [
+  { id: 'dry_s', name: 'مخزن جاف صغير', cold: false, cap: 120000, cost: 60000, rent: 220 },
+  { id: 'dry_m', name: 'مخزن جاف متوسط', cold: false, cap: 500000, cost: 220000, rent: 800 },
+  { id: 'dry_l', name: 'مخزن جاف كبير', cold: false, cap: 2000000, cost: 800000, rent: 2800 },
+  { id: 'dry_xl', name: 'مستودع ضخم', cold: false, cap: 10000000, cost: 3600000, rent: 12000 },
+  { id: 'dry_xxl', name: 'مستودع عملاق', cold: false, cap: 50000000, cost: 16000000, rent: 52000 },
+  { id: 'cold_s', name: 'مخزن تبريد صغير', cold: true, cap: 60000, cost: 95000, rent: 380 },
+  { id: 'cold_m', name: 'مخزن تبريد متوسط', cold: true, cap: 300000, cost: 420000, rent: 1600 },
+  { id: 'cold_l', name: 'مخزن تبريد كبير', cold: true, cap: 1500000, cost: 1900000, rent: 7000 },
+  { id: 'cold_xl', name: 'مخزن تبريد ضخم', cold: true, cap: 8000000, cost: 9200000, rent: 32000 }
+];
+const WH = {}; WH_TYPES.forEach(t => { WH[t.id] = t; });
 const LOGI = {
-  warehouseCost: 60000, warehouseGrowth: 1.55, warehouseCap: 120000, warehouseRent: 220,
+  warehouseCost: 60000, warehouseCap: 120000, warehouseRent: 220,
   coldCost: 95000, coldCap: 60000, coldRent: 380,
   truckCost: 18000, truckCap: 600, truckRun: 85,
   rawBaseCap: 200000,
@@ -562,31 +589,112 @@ const LOGI = {
 };
 
 function newLogistics() {
-  return { warehouses: [], trucks: 0, deliveredToday: 0, transportToday: 0 };
+  return { wh: {}, trucks: 0, deliveredToday: 0, transportToday: 0 };
 }
-function logiOf(G) { return G.logistics || (G.logistics = newLogistics()); }
-function warehouseCount(G, cold) { return logiOf(G).warehouses.filter(w => !!w.cold === !!cold).length; }
+function logiOf(G) {
+  const l = G.logistics || (G.logistics = newLogistics());
+  if (!l.wh) { l.wh = {}; if (Array.isArray(l.warehouses)) { l.warehouses.forEach(w => { const id = w.cold ? 'cold_s' : 'dry_s'; l.wh[id] = (l.wh[id] || 0) + 1; }); delete l.warehouses; } }
+  return l;
+}
+function whOf(G) { return logiOf(G).wh; }
+function whCount(G, id) { return whOf(G)[id] || 0; }
+function whTotal(G) { const w = whOf(G); return Object.keys(w).reduce((a, k) => a + (w[k] || 0), 0); }
+/* price of n warehouses of one tier: the tier's own price, scaled by capacity */
+function whCost(G, id, n) {
+  const t = WH[id];
+  if (!t) return 0;
+  const qty = Math.max(1, Math.floor(Number(n) || 1));
+  return t.cost * qty;
+}
+function whRentOf(G, id) { const t = WH[id]; return t ? t.rent * whCount(G, id) : 0; }
 function rawCap(G) {
-  const l = logiOf(G);
-  return LOGI.rawBaseCap + l.warehouses.filter(w => !w.cold).reduce((a, w) => a + w.cap, 0) + l.warehouses.filter(w => w.cold).reduce((a, w) => a + Math.round(w.cap * 0.5), 0);
+  const w = whOf(G);
+  let cap = LOGI.rawBaseCap;
+  for (const t of WH_TYPES) {
+    const n = w[t.id] || 0;
+    if (!n) continue;
+    cap += t.cold ? Math.round(t.cap * 0.5) * n : t.cap * n;
+  }
+  return cap;
 }
 function coldCap(G) {
-  return logiOf(G).warehouses.filter(w => w.cold).reduce((a, w) => a + w.cap, 0);
+  const w = whOf(G);
+  return WH_TYPES.filter(t => t.cold).reduce((a, t) => a + t.cap * (w[t.id] || 0), 0);
 }
-function nextWarehouseCost(G, cold) {
-  const n = warehouseCount(G, cold);
-  return Math.round((cold ? LOGI.coldCost : LOGI.warehouseCost) * Math.pow(LOGI.warehouseGrowth, n));
-}
-function buyWarehouse(G, cold) {
-  const cost = nextWarehouseCost(G, cold);
-  if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
+function nextWarehouseCost(G, cold) { return whCost(G, cold ? 'cold_s' : 'dry_s'); }
+function buyWarehouse(G, id, n) {
+  const t = WH[id];
+  if (!t) return { ok: false, error: 'المخزن ده مش موجود.' };
+  const qty = Math.max(1, Math.floor(Number(n) || 1));
+  if (!isFinite(qty) || qty < 1) return { ok: false, error: 'اكتب عدد صحيح من المخازن.' };
+  const cost = whCost(G, id, qty);
+  if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + ' ومفيش غير ' + money(G.cash) + '.' };
   G.cash = Math.round((G.cash - cost) * 100) / 100;
-  ledger(G, 'inv', cost, cold ? 'مخزن تبريد' : 'مخزن');
-  const l = logiOf(G);
-  l.warehouses.push({ id: uid('wh'), cold: !!cold, cap: cold ? LOGI.coldCap : LOGI.warehouseCap, day: G.day });
-  notify(G, 'good', (cold ? 'مخزن تبريد' : 'مخزن') + ' جديد اتفتح — سعة الخام بقت ' + fmt(rawCap(G)) + ' وحدة.');
+  ledger(G, 'inv', cost, t.name + ' ×' + qty);
+  const w = whOf(G);
+  w[id] = (w[id] || 0) + qty;
+  notify(G, 'good', qty + ' × ' + t.name + ' اتفتحوا — سعة الخام بقت ' + fmt(rawCap(G)) + ' وحدة وسعة التبريد ' + fmt(coldCap(G)) + '.');
   save(G);
-  return { ok: true, cost };
+  return { ok: true, cost, qty, cap: rawCap(G), cold: coldCap(G) };
+}
+/* how a warehouse purchase is paid: cash now, installments, or a bank loan.
+   The markup is interest, not a per-unit price rise — the warehouse itself
+   costs the same whichever way he pays. */
+const WH_FINANCE = {
+  cash: { id: 'cash', name: 'كاش', days: 0, markup: 0, down: 0 },
+  inst: { id: 'inst', name: 'تقسيط 6 أيام', days: 6, markup: 0.08, down: 0.2 },
+  loan: { id: 'loan', name: 'قرض بنكي 12 يوم', days: 12, markup: 0.12, down: 0 }
+};
+function whFinance(G, id, n, mode) {
+  const plan = WH_FINANCE[mode] || WH_FINANCE.cash;
+  const base = whCost(G, id, n);
+  const total = Math.round(base * (1 + plan.markup));
+  const down = Math.round(total * plan.down);
+  const daily = plan.days ? Math.round(((total - down) / plan.days) * 100) / 100 : 0;
+  return { mode: plan.id, name: plan.name, base, total, down, daily, days: plan.days, interest: total - base };
+}
+function whDebts(G) { return G.whDebt || (G.whDebt = []); }
+function whDebtBalance(G) { return whDebts(G).reduce((a, d) => a + d.balance, 0); }
+function whDebtDaily(G) { return whDebts(G).reduce((a, d) => a + Math.min(d.daily, d.balance), 0); }
+function buyWarehouseFin(G, id, n, mode) {
+  const t = WH[id];
+  if (!t) return { ok: false, error: 'المخزن ده مش موجود.' };
+  const qty = Math.max(1, Math.floor(Number(n) || 1));
+  const plan = whFinance(G, id, qty, mode);
+  if (plan.down > G.cash) return { ok: false, error: 'المقدم ' + money(plan.down) + ' ومفيش غير ' + money(G.cash) + '.' };
+  G.cash = Math.round((G.cash - plan.down) * 100) / 100;
+  if (plan.down) ledger(G, 'inv', plan.down, t.name + ' ×' + qty + ' — مقدم');
+  if (plan.mode === 'cash') ledger(G, 'inv', plan.total, t.name + ' ×' + qty);
+  const w = whOf(G);
+  w[id] = (w[id] || 0) + qty;
+  if (plan.mode !== 'cash') {
+    whDebts(G).push({ id: uid('whd'), kind: plan.mode, name: t.name + ' ×' + qty, qty,
+      total: plan.total, balance: plan.total - plan.down, daily: plan.daily, daysLeft: plan.days });
+  }
+  notify(G, 'good', qty + ' × ' + t.name + (plan.mode === 'cash'
+    ? ' اتشتروا كاش بـ ' + money(plan.total)
+    : ' — ' + plan.name + ': ' + money(plan.total) + ' عليهم ' + money(plan.interest) + ' فايدة، ' + money(plan.daily) + ' في اليوم'));
+  save(G);
+  return { ok: true, cost: plan.total, down: plan.down, qty, daily: plan.daily, days: plan.days, interest: plan.interest,
+    cap: rawCap(G), cold: coldCap(G), mode: plan.mode };
+}
+/* charged every day next to the bank loan */
+function payWarehouseDebts(G, rep) {
+  const list = whDebts(G);
+  let paid = 0, interestPart = 0;
+  for (const d of list) {
+    if (d.balance <= 0.5) continue;
+    const pay = Math.min(d.daily, d.balance, Math.max(0, G.cash));
+    if (pay <= 0) continue;
+    G.cash = Math.round((G.cash - pay) * 100) / 100;
+    d.balance = Math.round((d.balance - pay) * 100) / 100;
+    d.daysLeft = Math.max(0, Math.ceil(d.balance / Math.max(0.01, d.daily)));
+    paid += pay;
+    interestPart += pay * (d.total > 0 ? (d.total - (d.total / (1 + (d.kind === 'inst' ? 0.08 : 0.12)))) / d.total : 0);
+  }
+  G.whDebt = list.filter(d => d.balance > 0.5);
+  if (rep && paid) { rep.loanPay += paid; rep.interest += Math.round(interestPart * 100) / 100; rep.whDebtPay = paid; }
+  return paid;
 }
 function fleetCap(G) { return logiOf(G).trucks * LOGI.truckCap; }
 function buyTruck(G) {
@@ -633,7 +741,7 @@ function transportFee(G, units) {
 /* daily cost of the whole logistics network */
 function logisticsDaily(G) {
   const l = logiOf(G);
-  const rent = l.warehouses.reduce((a, w) => a + (w.cold ? LOGI.coldRent : LOGI.warehouseRent), 0);
+  const rent = WH_TYPES.reduce((a, t) => a + t.rent * (logiOf(G).wh[t.id] || 0), 0);
   const fuel = Math.round(l.trucks * LOGI.truckRun * (G.macro ? G.macro.fuel : 1));
   return { rent, fuel, total: rent + fuel };
 }
@@ -874,8 +982,200 @@ function rivalPressure(G) {
 }
 function myShare(G) { return Math.round(clamp(100 - rivalsOf(G).reduce((a, v) => a + v.share, 0), 5, 95) * 10) / 10; }
 
+/* ================= research & development ================= */
+const TECHS = [
+  { id: 'automation', name: 'أتمتة الخطوط', cost: 120000, kind: 'capacity', val: 0.08, note: '+8% طاقة كل المصانع' },
+  { id: 'robotics', name: 'روبوتات التصنيع', cost: 260000, kind: 'cost', val: 0.06, note: '-6% تكلفة الخام والإنتاج', needs: 'automation' },
+  { id: 'ai', name: 'ذكاء اصطناعي للتسعير', cost: 200000, kind: 'demand', val: 0.05, note: '+5% طلب من توصيات التسعير' },
+  { id: 'ecommerce', name: 'تجارة إلكترونية', cost: 180000, kind: 'demand', val: 0.06, note: '+6% طلب من قناة أونلاين', needs: 'ai' },
+  { id: 'inventory', name: 'تحسين المخزون', cost: 150000, kind: 'waste', val: 0.25, note: '-25% تالف على الرفوف' },
+  { id: 'energy', name: 'كفاءة الطاقة', cost: 140000, kind: 'utilities', val: 0.22, note: '-22% فاتورة الكهربا' },
+  { id: 'agritech', name: 'تقنية زراعية', cost: 130000, kind: 'harvest', val: 0.15, note: '+15% محصول المزرعة' },
+  { id: 'logisticsTech', name: 'تقنية لوجستيات', cost: 170000, kind: 'transport', val: 0.2, note: '-20% تكلفة النقل', needs: 'inventory' }
+];
+const TECH = Object.fromEntries(TECHS.map(t => [t.id, t]));
+function rndOf(G) { return G.rnd || (G.rnd = { techs: {}, spent: 0 }); }
+function hasTech(G, id) { return !!rndOf(G).techs[id]; }
+function techBonus(G, kind) {
+  let v = 0;
+  for (const t of TECHS) if (hasTech(G, t.id) && t.kind === kind) v += t.val;
+  return Math.round(v * 1000) / 1000;
+}
+function researchTech(G, id) {
+  const t = TECH[id];
+  if (!t) return { ok: false, error: 'التقنية دي مش موجودة.' };
+  if (hasTech(G, id)) return { ok: false, error: 'التقنية دي متطوّرة بالفعل.' };
+  if (t.needs && !hasTech(G, t.needs)) return { ok: false, error: 'محتاجة «' + TECH[t.needs].name + '» الأول.' };
+  if (G.cash < t.cost) return { ok: false, error: 'البحث محتاج ' + money(t.cost) + '.' };
+  G.cash = Math.round((G.cash - t.cost) * 100) / 100;
+  ledger(G, 'inv', t.cost, 'بحث وتطوير: ' + t.name);
+  rndOf(G).techs[id] = G.day;
+  rndOf(G).spent += t.cost;
+  syncCapacity(G);
+  notify(G, 'good', 'خلصت «' + t.name + '» — ' + t.note + '.');
+  save(G);
+  return { ok: true, cost: t.cost };
+}
+
+/* ================= real estate ================= */
+const PROPERTIES = [
+  { id: 'commercial', name: 'أرض تجارية', cost: 140000, rent: 340, note: 'إيجار يومي ثابت' },
+  { id: 'industrial', name: 'أرض صناعية', cost: 110000, rent: 260, note: 'إيجار يومي ثابت' },
+  { id: 'mall', name: 'مول تجاري', cost: 620000, rent: 1750, note: 'دخل إيجاري كبير' },
+  { id: 'depot', name: 'مخزن كبير', cost: 210000, rent: 520, note: 'إيجار + مساحة تخزين' }
+];
+const PROP = Object.fromEntries(PROPERTIES.map(p => [p.id, p]));
+function propsOf(G) { return G.properties || (G.properties = []); }
+function buyProperty(G, type) {
+  const d = PROP[type];
+  if (!d) return { ok: false, error: 'العقار ده مش موجود.' };
+  if (G.cash < d.cost) return { ok: false, error: 'محتاج ' + money(d.cost) + '.' };
+  G.cash = Math.round((G.cash - d.cost) * 100) / 100;
+  ledger(G, 'inv', d.cost, 'شراء ' + d.name);
+  propsOf(G).push({ id: uid('prop'), type, boughtDay: G.day, cost: d.cost });
+  if (type === 'depot') { const w = whOf(G); w.dry_s = (w.dry_s || 0) + 1; }
+  notify(G, 'good', 'اشتريت ' + d.name + ' — إيجار ' + money(d.rent) + ' في اليوم.');
+  save(G);
+  return { ok: true, cost: d.cost };
+}
+function propertyValue(G, p) {
+  const days = Math.max(0, G.day - p.boughtDay);
+  return Math.round(p.cost * (1 + 0.0022 * days) * 100) / 100;
+}
+function propertyRent(G) { return propsOf(G).reduce((a, p) => a + (PROP[p.type] ? PROP[p.type].rent : 0), 0); }
+function sellProperty(G, id) {
+  const list = propsOf(G), p = list.find(x => x.id === id);
+  if (!p) return { ok: false, error: 'العقار مش موجود.' };
+  const price = propertyValue(G, p);
+  G.cash = Math.round((G.cash + price) * 100) / 100;
+  ledger(G, 'inv', -price, 'بيع ' + (PROP[p.type] ? PROP[p.type].name : 'عقار'));
+  G.properties = list.filter(x => x.id !== id);
+  save(G);
+  return { ok: true, price };
+}
+
+/* ================= holding company & acquisitions ================= */
+function holdingOf(G) { return G.holding || (G.holding = { name: 'المجموعة القابضة', acquired: [] }); }
+function renameHolding(G, name) {
+  const clean = String(name || '').trim().slice(0, 40);
+  if (!clean) return { ok: false, error: 'اكتب اسم للمجموعة.' };
+  holdingOf(G).name = clean;
+  save(G);
+  return { ok: true };
+}
+function acquisitionCost(G, rivalId) {
+  const v = rivalsOf(G).find(x => x.id === rivalId);
+  if (!v) return 0;
+  return Math.round(v.share * 9000 + netWorth(G) * 0.05);
+}
+function acquireRival(G, rivalId) {
+  const list = rivalsOf(G);
+  const v = list.find(x => x.id === rivalId);
+  if (!v) return { ok: false, error: 'المنافس ده مش موجود.' };
+  const cost = acquisitionCost(G, rivalId);
+  if (G.cash < cost) return { ok: false, error: 'الاستحواذ محتاج ' + money(cost) + '.' };
+  G.cash = Math.round((G.cash - cost) * 100) / 100;
+  ledger(G, 'inv', cost, 'استحواذ ' + v.name);
+  const h = holdingOf(G);
+  h.acquired.push({ id: v.id, name: v.name, share: v.share, cost, day: G.day });
+  G.rivals = list.filter(x => x.id !== rivalId);
+  G.stores.forEach(s => { s.rep = clamp(s.rep + 2, 0, 100); });
+  notify(G, 'good', 'استحوذت على ' + v.name + ' بحصة ' + fmt1(v.share) + '% — ضغط المنافسة اتشال وسمعتك اتحسنت.');
+  save(G);
+  return { ok: true, cost, share: v.share };
+}
+function acquisitionBonus(G) { return Math.min(0.12, holdingOf(G).acquired.length * 0.03); }
+
+/* ================= independent logistics company ================= */
+function logiCompanyOf(G) { return G.logiCompany || (G.logiCompany = { owned: false, contracts: [] }); }
+function buyLogiCompany(G) {
+  const c = logiCompanyOf(G);
+  if (c.owned) return { ok: false, error: 'عندك شركة لوجستية بالفعل.' };
+  const cost = 260000;
+  if (G.cash < cost) return { ok: false, error: 'التأسيس محتاج ' + money(cost) + '.' };
+  G.cash = Math.round((G.cash - cost) * 100) / 100;
+  ledger(G, 'inv', cost, 'تأسيس شركة لوجستية');
+  c.owned = true;
+  c.trucks = 3;
+  save(G);
+  return { ok: true, cost };
+}
+const LOGI_CONTRACTS = [
+  { id: 'retail', name: 'عقد توصيل لمتاجر', cost: 40000, days: 30, daily: 900 },
+  { id: 'factory', name: 'عقد نقل مصانع', cost: 70000, days: 30, daily: 1650 },
+  { id: 'export', name: 'عقد شحن تصدير', cost: 110000, days: 30, daily: 2600 }
+];
+function takeLogiContract(G, id) {
+  const d = LOGI_CONTRACTS.find(x => x.id === id);
+  const c = logiCompanyOf(G);
+  if (!c.owned) return { ok: false, error: 'أسّس الشركة اللوجستية الأول.' };
+  if (!d) return { ok: false, error: 'العقد مش موجود.' };
+  if (G.cash < d.cost) return { ok: false, error: 'العقد محتاج ' + money(d.cost) + '.' };
+  G.cash = Math.round((G.cash - d.cost) * 100) / 100;
+  ledger(G, 'op', d.cost, 'عقد ' + d.name);
+  c.contracts.push({ id: uid('ctr'), kind: id, startDay: G.day, endDay: G.day + d.days, daily: d.daily });
+  save(G);
+  return { ok: true, cost: d.cost };
+}
+function logiCompanyIncome(G) {
+  const c = logiCompanyOf(G);
+  c.contracts = (c.contracts || []).filter(x => x.endDay >= G.day);
+  return c.contracts.reduce((a, x) => a + x.daily, 0);
+}
+
+/* ================= share of the world market ================= */
+/* his exported units against each country's yearly import market, prorated to
+   the days he has actually been playing — a real percentage, not a mock */
+function exportShare(G) {
+  const days = Math.max(1, G.day);
+  const X = G.exports || {};
+  const units = X.unitsByCountry || {};
+  const yearFrac = days / 365;
+  const rows = EXPORT_COUNTRIES.map(c => {
+    const capacity = Math.max(1, (c.marketUnits || 1000000) * yearFrac);
+    const mine = units[c.id] || 0;
+    return { id: c.id, name: c.name, cur: c.cur, mine, market: Math.round(capacity), share: Math.round(Math.min(100, mine / capacity * 100) * 100) / 100 };
+  }).sort((a, b) => b.share - a.share);
+  const totalMine = rows.reduce((a, r) => a + r.mine, 0);
+  const totalMarket = rows.reduce((a, r) => a + r.market, 0);
+  const global = Math.round(Math.min(100, totalMine / Math.max(1, totalMarket) * 100) * 100) / 100;
+  return { global, totalMine, totalMarket, rows };
+}
+
+/* ================= sea fleet: own ships vs hired line ================= */
+const SHIP = { cost: 900000, capacity: 8000, upkeep: 420, ownFreight: 0.4, ownDelay: 1, maxCut: 0.45 };
+function shipsOf(G) { return G.ships || (G.ships = { owned: 0 }); }
+function shipCapacity(G) { return shipsOf(G).owned * SHIP.capacity; }
+function shipsBusy(G) {
+  const X = G.exports || { ships: [] };
+  return (X.ships || []).filter(s => s.mode === 'own' && s.status !== 'producing').reduce((a, s) => a + (s.needQty || s.qty), 0);
+}
+function shipUpkeep(G) { return shipsOf(G).owned * SHIP.upkeep; }
+function buyShip(G) {
+  if (G.cash < SHIP.cost) return { ok: false, error: 'السفينة محتاجة ' + money(SHIP.cost) + '.' };
+  G.cash = Math.round((G.cash - SHIP.cost) * 100) / 100;
+  ledger(G, 'inv', SHIP.cost, 'سفينة شحن');
+  shipsOf(G).owned += 1;
+  notify(G, 'good', 'سفينة جديدة — أسطولك بقى ' + shipsOf(G).owned + ' سفينة (' + fmt(shipCapacity(G)) + ' وحدة للرحلة).');
+  save(G);
+  return { ok: true, cost: SHIP.cost };
+}
+function shipFleetCut(G) { return Math.min(SHIP.maxCut, shipsOf(G).owned * 0.12); }
+/* the two ways to send a shipment, priced and timed for real */
+function shippingOptions(G, offer) {
+  const c = EXPORT_COUNTRIES.find(x => x.id === offer.countryId) || EXPORT_COUNTRIES[0];
+  const units = offer.qty;
+  const lineCost = Math.round(laneFreight(G, c.id, units) * 100) / 100;
+  const ownCost = Math.round(laneFreight(G, c.id, units) * SHIP.ownFreight * (1 - shipFleetCut(G)) * 100) / 100;
+  const free = Math.max(0, shipCapacity(G) - shipsBusy(G));
+  return {
+    line: { mode: 'line', name: 'شركة شحن', cost: lineCost, days: c.days, ok: true },
+    own: { mode: 'own', name: 'سفني', cost: ownCost, days: c.days + SHIP.ownDelay, ok: shipsOf(G).owned > 0 && free >= units, free, need: units }
+  };
+}
+
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 01 Jan 23:09 · 1a248423';
+const BUILD = 'souq-empire v1.0 · rebuild · 02 Jan 03:05 · 5116be39';
 
 const CFG = {
   dayMs: 60000,
@@ -1034,7 +1334,22 @@ const NAMES = ['أحمد', 'منى', 'سعيد', 'ياسمين', 'كريم', 'ه
 /* ---------- small helpers ---------- */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = n => Math.round(n || 0).toLocaleString('en-US');
-const money = n => fmt(n) + ' ج.م';
+/* Game-wide money format. Big figures read as 3.15M / 4.15B (K from a
+   hundred thousand up) so they fit on a phone; the exact number is one tap
+   away in the statements and the detail rows. */
+const shortNum = n => {
+  const v = Math.round((n || 0) * 100) / 100;
+  const a = Math.abs(v);
+  const trim = x => (Math.round(x * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (a >= 1e9) return trim(v / 1e9) + 'B';
+  if (a >= 1e6) return trim(v / 1e6) + 'M';
+  if (a >= 1e5) return trim(v / 1e3) + 'K';
+  return fmt(v);
+};
+const money = n => shortNum(n) + ' ج.م';
+/* exact figure, for statements and the money he is about to commit */
+const moneyFull = n => fmt(n) + ' ج.م';
+const moneyS = n => shortNum(n) + ' ج.م';
 const fmt1 = n => (Math.round((n || 0) * 10) / 10).toLocaleString('en-US');
 let _uid = 0;
 const uid = p => p + '-' + Date.now().toString(36) + '-' + (++_uid).toString(36);
@@ -1088,6 +1403,11 @@ function newGame() {
     execs: {},
     responses: {},
     rivals: null,
+    rnd: { techs: {}, spent: 0 },
+    properties: [],
+    holding: { name: 'المجموعة القابضة', acquired: [] },
+    logiCompany: { owned: false, contracts: [] },
+    ships: { owned: 0 },
     brand: { name: 'إمبراطورية السوق', pos: 'standard', awareness: 0, loyalty: 0 },
     campaigns: [],
     strategy: {},
@@ -1251,7 +1571,7 @@ function unitCostFor(G, supId, pid) {
   if (!s || !p) return 0;
   const ef = eventFactors(G);
   const deal = (G.deals && G.deals[supId]) ? 0.95 : 1;
-  return Math.round(p.cost * s.priceMult * ef.priceMult * deal * (1 - execBonus(G, 'cost')) * 100) / 100;
+  return Math.round(p.cost * s.priceMult * ef.priceMult * deal * (1 - execBonus(G, 'cost')) * (1 - techBonus(G, 'cost')) * 100) / 100;
 }
 function supplierFee(G, supId) {
   const s = SUP[supId];
@@ -1283,7 +1603,7 @@ function demandAt(G, store, pid, priceOverride) {
   const taste = loves.includes(p.category) ? 1.15 : (weak.includes(p.category) ? 0.9 : 1);
   const comp = store.comp || 1;
   const traffic = store.isMain ? 1 : tierOf(store).traffic;
-  const macro = macroDemand(G) * strategyDemand(G, pid) * brandDemand(G) * (1 + execBonus(G, 'demand')) * (1 - rivalPressure(G));
+  const macro = macroDemand(G) * strategyDemand(G, pid) * brandDemand(G) * (1 + execBonus(G, 'demand')) * (1 - rivalPressure(G)) * (1 + techBonus(G, 'demand') + acquisitionBonus(G));
   return Math.max(0, p.demand * elast * repF * catF * G.competitorIndex * wd * monthF * promo * loyalty * (store.demandMult || 1) * tilt * taste / comp * traffic * macro);
 }
 
@@ -1297,7 +1617,7 @@ function bookValues(G) {
   if (G.farm) assets['المزرعة'] = CFG.farmCost * 0.5 + (G.farm.irrigation + G.farm.machinery) * 3000 + G.farm.plots.length * 2000 + rawValue(G);
   if (G.factories.length) assets['المصانع'] = G.factories.reduce((a, f) => a + (FACT[f.type] ? FACT[f.type].cost * 0.5 : 10000) + f.level * 4000, 0);
   const totalAssets = Object.values(assets).reduce((a, b) => a + b, 0);
-  const liabilities = G.loan ? G.loan.balance : 0;
+  const liabilities = (G.loan ? G.loan.balance : 0) + (G.whDebt || []).reduce((a, d) => a + d.balance, 0);
   return { assets, totalAssets, liabilities, equity: totalAssets - liabilities };
 }
 function upgSpend(s) {
@@ -1352,19 +1672,19 @@ function addToStore(store, pid, qty, unitCost, expiryDay) {
 
 /* ---------- export orders ---------- */
 const EXPORT_COUNTRIES = [
-  { id: 'sa', name: 'السعودية', prem: 0.06, shipF: 1.0, days: 4, cur: 'SAR', curName: 'ريال سعودي', rate: 13.0, duty: 0.05, freight: 5 },
-  { id: 'ae', name: 'الإمارات', prem: 0.08, shipF: 1.05, days: 5, cur: 'AED', curName: 'درهم إماراتي', rate: 13.2, duty: 0.05, freight: 5.5 },
-  { id: 'kw', name: 'الكويت', prem: 0.07, shipF: 1.0, days: 5, cur: 'KWD', curName: 'دينار كويتي', rate: 158, duty: 0.04, freight: 5.5 },
-  { id: 'qa', name: 'قطر', prem: 0.09, shipF: 1.05, days: 6, cur: 'QAR', curName: 'ريال قطري', rate: 13.3, duty: 0.05, freight: 6 },
-  { id: 'jo', name: 'الأردن', prem: 0.03, shipF: 0.7, days: 3, cur: 'JOD', curName: 'دينار أردني', rate: 68, duty: 0.12, freight: 4 },
-  { id: 'ly', name: 'ليبيا', prem: 0.02, shipF: 0.75, days: 3, cur: 'LYD', curName: 'دينار ليبي', rate: 10.2, duty: 0.1, freight: 4 },
-  { id: 'sd', name: 'السودان', prem: 0.01, shipF: 0.7, days: 3, cur: 'SDG', curName: 'جنيه سوداني', rate: 0.85, duty: 0.15, freight: 3.5 },
-  { id: 'tr', name: 'تركيا', prem: 0.05, shipF: 1.1, days: 6, cur: 'TRY', curName: 'ليرة تركية', rate: 1.5, duty: 0.1, freight: 7 },
-  { id: 'cn', name: 'الصين', prem: 0.04, shipF: 1.3, days: 12, cur: 'CNY', curName: 'يوان صيني', rate: 7.1, duty: 0.08, freight: 9 },
-  { id: 'it', name: 'إيطاليا', prem: 0.1, shipF: 1.35, days: 9, cur: 'EUR', curName: 'يورو', rate: 53, duty: 0.09, freight: 11 },
-  { id: 'de', name: 'ألمانيا', prem: 0.11, shipF: 1.4, days: 10, cur: 'EUR', curName: 'يورو', rate: 53, duty: 0.09, freight: 11.5 },
-  { id: 'uk', name: 'بريطانيا', prem: 0.12, shipF: 1.45, days: 11, cur: 'GBP', curName: 'جنيه إسترليني', rate: 62, duty: 0.1, freight: 12 },
-  { id: 'us', name: 'أمريكا', prem: 0.14, shipF: 1.5, days: 14, cur: 'USD', curName: 'دولار', rate: 49, duty: 0.07, freight: 13 }
+  { id: 'sa', name: 'السعودية', prem: 0.06, shipF: 1.0, days: 4, cur: 'SAR', curName: 'ريال سعودي', rate: 13.0, duty: 0.05, freight: 5 , marketUnits: 3500000 },
+  { id: 'ae', name: 'الإمارات', prem: 0.08, shipF: 1.05, days: 5, cur: 'AED', curName: 'درهم إماراتي', rate: 13.2, duty: 0.05, freight: 5.5 , marketUnits: 2200000 },
+  { id: 'kw', name: 'الكويت', prem: 0.07, shipF: 1.0, days: 5, cur: 'KWD', curName: 'دينار كويتي', rate: 158, duty: 0.04, freight: 5.5 , marketUnits: 900000 },
+  { id: 'qa', name: 'قطر', prem: 0.09, shipF: 1.05, days: 6, cur: 'QAR', curName: 'ريال قطري', rate: 13.3, duty: 0.05, freight: 6 , marketUnits: 700000 },
+  { id: 'jo', name: 'الأردن', prem: 0.03, shipF: 0.7, days: 3, cur: 'JOD', curName: 'دينار أردني', rate: 68, duty: 0.12, freight: 4 , marketUnits: 1100000 },
+  { id: 'ly', name: 'ليبيا', prem: 0.02, shipF: 0.75, days: 3, cur: 'LYD', curName: 'دينار ليبي', rate: 10.2, duty: 0.1, freight: 4 , marketUnits: 800000 },
+  { id: 'sd', name: 'السودان', prem: 0.01, shipF: 0.7, days: 3, cur: 'SDG', curName: 'جنيه سوداني', rate: 0.85, duty: 0.15, freight: 3.5 , marketUnits: 1400000 },
+  { id: 'tr', name: 'تركيا', prem: 0.05, shipF: 1.1, days: 6, cur: 'TRY', curName: 'ليرة تركية', rate: 1.5, duty: 0.1, freight: 7 , marketUnits: 6000000 },
+  { id: 'cn', name: 'الصين', prem: 0.04, shipF: 1.3, days: 12, cur: 'CNY', curName: 'يوان صيني', rate: 7.1, duty: 0.08, freight: 9 , marketUnits: 40000000 },
+  { id: 'it', name: 'إيطاليا', prem: 0.1, shipF: 1.35, days: 9, cur: 'EUR', curName: 'يورو', rate: 53, duty: 0.09, freight: 11 , marketUnits: 5000000 },
+  { id: 'de', name: 'ألمانيا', prem: 0.11, shipF: 1.4, days: 10, cur: 'EUR', curName: 'يورو', rate: 53, duty: 0.09, freight: 11.5 , marketUnits: 6000000 },
+  { id: 'uk', name: 'بريطانيا', prem: 0.12, shipF: 1.45, days: 11, cur: 'GBP', curName: 'جنيه إسترليني', rate: 62, duty: 0.1, freight: 12 , marketUnits: 5500000 },
+  { id: 'us', name: 'أمريكا', prem: 0.14, shipF: 1.5, days: 14, cur: 'USD', curName: 'دولار', rate: 49, duty: 0.07, freight: 13 , marketUnits: 30000000 }
 ];
 const EXPORT_MIN_DAY = 12;
 const EXPORT_DEPOSIT = 0.28;
@@ -1449,10 +1769,28 @@ function makeExportOffer(G) {
   const feasible = cap * (20 + r() * 25);            // what he can actually make in 20-45 days
   const qty = clamp(Math.round(Math.min(Math.max(byProduction, bySize), feasible) / 500) * 500, 2000, 40000);
   const shipCost = Math.round(qty * product.cost * 0.16 * country.shipF);
+  // a container carries several of his products, not just one
+  const kinds = 1 + Math.floor(r() * 3);
+  const pool2 = made.slice();
+  const items = [];
+  const firstQty = qty;
+  items.push({ productId: product.id, factoryIdx: pick.factoryIdx, factoryType: pick.factoryType, qty: firstQty, unitPrice, quality, qualityMult });
+  for (let i = 1; i < kinds && pool2.length > 1; i++) {
+    const other = pool2[Math.floor(r() * pool2.length)];
+    if (items.some(it => it.productId === other.productId)) continue;
+    const op = PROD[other.productId];
+    const oQty = Math.max(1, Math.round(firstQty * (0.25 + r() * 0.5)));
+    const oPrice = Math.max(1, Math.round(op.marketPrice * prem * (1 + 0.04 * (G.factories[other.factoryIdx].quality || 0))));
+    items.push({ productId: other.productId, factoryIdx: other.factoryIdx, factoryType: other.factoryType, qty: oQty, unitPrice: oPrice, quality: G.factories[other.factoryIdx].quality || 0, qualityMult: 1 + 0.04 * (G.factories[other.factoryIdx].quality || 0) });
+  }
+  const totalQty = items.reduce((a, it) => a + it.qty, 0);
+  const totalValue = items.reduce((a, it) => a + it.qty * it.unitPrice, 0);
+  const avgPrice = Math.round((totalValue / Math.max(1, totalQty)) * 100) / 100;
   return {
     id: uid('ex'), countryId: country.id, productId: product.id, factoryIdx: pick.factoryIdx, factoryType: pick.factoryType,
-    qty, unitPrice, quality, qualityMult, shipCost, transitDays: country.days, createdDay: G.day,
-    cur: country.cur, rate: fx, unitFx: Math.round((unitPrice / fx) * 100) / 100, duty: country.duty,
+    qty: totalQty, unitPrice: avgPrice, items,
+    quality, qualityMult, shipCost, transitDays: country.days, createdDay: G.day,
+    cur: country.cur, rate: fx, unitFx: Math.round((avgPrice / fx) * 100) / 100, duty: country.duty,
     expiresDay: G.day + 10, deadlineDay: G.day + country.days + 3 + Math.floor(r() * 4), seen: false
   };
 }
@@ -1475,8 +1813,12 @@ function maybeExportOffer(G) {
   return o;
 }
 
+function containerItems(o) {
+  if (o.items && o.items.length) return o.items;
+  return [{ productId: o.productId, factoryIdx: o.factoryIdx, factoryType: o.factoryType, qty: o.qty, unitPrice: o.unitPrice, quality: o.quality, qualityMult: o.qualityMult }];
+}
 function exportMoney(o) {
-  const total = o.qty * o.unitPrice;
+  const total = containerItems(o).reduce((a, it) => a + it.qty * it.unitPrice, 0);
   const deposit = Math.round(total * EXPORT_DEPOSIT);
   return { total, deposit, balance: total - deposit };
 }
@@ -1485,31 +1827,45 @@ function exportMoney(o) {
 function exportPayout(G, s) {
   const c = EXP(s.countryId);
   const fx = s.rateNow || fxRate(G, s.countryId);
-  const gross = s.qty * (s.unitFx || (s.unitPrice / fx)) * fx;
+  // the container's whole value: every line converted at the arrival rate
+  const gross = (s.items && s.items.length)
+    ? s.items.reduce((a, it) => a + (it.qty || 0) * (it.unitFx || ((it.unitPrice || 0) / fx)) * fx, 0)
+    : s.qty * (s.unitFx || (s.unitPrice / fx)) * fx;
   const extraDuty = (G.events || []).some(e => e.key === 'tradeRestriction' && e.endDay >= G.day) ? 0.05 : 0;
   const duty = gross * ((s.duty !== undefined ? s.duty : (c.duty || 0)) + extraDuty);
   return { gross: Math.round(gross * 100) / 100, duty: Math.round(duty * 100) / 100, net: Math.round((gross - duty) * 100) / 100 };
 }
 function exportPlan(G, o) {
-  const have = factoryFinished(G, o.productId).qty;
-  const missing = Math.max(0, o.qty - have);
-  const f = G.factories[o.factoryIdx] || G.factories.find(x => x.type === o.factoryType);
-  const cap = f ? Math.max(1, factoryCapacity(f)) : 1;
-  const prodDays = Math.ceil(missing / cap);
-  const deadline = G.day + prodDays + o.transitDays + (missing ? 2 : 0);
-  const rc = RECIPES.find(r => r.factoryId === o.factoryType && r.output === o.productId);
-  const rawShort = [];
-  if (missing > 0 && rc) {
-    for (const inp of rc.inputs) {
-      const need = inp.qty * missing;
-      const haveRaw = G.rawStock[inp.rawId] || 0;
-      if (haveRaw < need) rawShort.push({ name: RAW[inp.rawId].name.ar, need: Math.ceil(need), have: Math.floor(haveRaw) });
+  const lines = containerItems(o).map(it => {
+    const have = factoryFinished(G, it.productId).qty;
+    const missing = Math.max(0, it.qty - have);
+    const f = G.factories[it.factoryIdx] || G.factories.find(x => x.type === it.factoryType);
+    const cap = f ? Math.max(1, factoryCapacity(f)) : 1;
+    const rc = RECIPES.find(r => r.factoryId === it.factoryType && r.output === it.productId);
+    const rawShort = [];
+    if (missing > 0 && rc) {
+      for (const inp of rc.inputs) {
+        const need = inp.qty * missing;
+        const haveRaw = G.rawStock[inp.rawId] || 0;
+        if (haveRaw < need) rawShort.push({ name: RAW[inp.rawId].name.ar, need: Math.ceil(need), have: Math.floor(haveRaw) });
+      }
     }
-  }
-  return { have, missing, prodDays, deadline, cap, rc, rawShort, canMake: rawShort.length === 0, hasFactory: !!f, factoryIdx: f ? G.factories.indexOf(f) : -1 };
+    return { ...it, have, missing, cap, prodDays: Math.ceil(missing / cap), rc, rawShort, factoryIdx: f ? G.factories.indexOf(f) : -1, hasFactory: !!f };
+  });
+  const have = lines.reduce((a, l) => a + Math.min(l.have, l.qty), 0);
+  const missing = lines.reduce((a, l) => a + l.missing, 0);
+  const prodDays = lines.reduce((a, l) => Math.max(a, l.prodDays), 0);
+  const rawShort = lines.flatMap(l => l.rawShort);
+  const first = lines[0] || {};
+  return {
+    lines, have, missing, prodDays, rawShort,
+    deadline: G.day + prodDays + (o.transitDays || 4) + (missing ? 2 : 0),
+    cap: first.cap || 1, rc: first.rc, canMake: rawShort.length === 0,
+    hasFactory: lines.every(l => l.hasFactory), factoryIdx: first.factoryIdx
+  };
 }
 
-function acceptExport(G, offerId) {
+function acceptExport(G, offerId, mode) {
   if (!G.exports) G.exports = newExports();
   const X = G.exports;
   const o = X.offers.find(x => x.id === offerId);
@@ -1517,39 +1873,46 @@ function acceptExport(G, offerId) {
   const plan = exportPlan(G, o);
   if (plan.missing > 0 && !plan.hasFactory) return { ok: false, error: 'مفيش مصنع ينتج البضاعة دي.' };
   const pay = exportMoney(o);
-  if (G.cash + pay.deposit < o.shipCost) return { ok: false, error: 'مش كفاية كاش للشحن (' + money(o.shipCost) + ').' };
+  const opts = shippingOptions(G, o);
+  const chosen = opts[mode === 'own' ? 'own' : 'line'];
+  if (chosen.mode === 'own' && !chosen.ok) return { ok: false, error: shipsOf(G).owned === 0 ? 'مفيش سفن عندك — اشتري سفينة أو اشحن بشركة شحن.' : 'سفنك مشغولة (' + fmt(chosen.free) + ' وحدة فاضية من ' + fmt(chosen.need) + ') — استنى رجوعها أو اشحن بشركة.' };
+  const shipCost = chosen.cost;
+  const transitDays = chosen.days;
+  if (G.cash + pay.deposit < shipCost) return { ok: false, error: 'مش كفاية كاش للشحن (' + money(shipCost) + ').' };
   G.cash = Math.round((G.cash + pay.deposit) * 100) / 100;
   X.totalRevenue = (X.totalRevenue || 0) + pay.deposit;
-  // reserve whatever finished output he already has
-  if (plan.have > 0) takeFactoryFinished(G, o.productId, Math.min(plan.have, o.qty));
-  G.cash = Math.round((G.cash - o.shipCost) * 100) / 100;
+  // reserve whatever finished output he already has, line by line
+  for (const ln of plan.lines) {
+    if (ln.have > 0) takeFactoryFinished(G, ln.productId, Math.min(ln.have, ln.qty));
+  }
+  G.cash = Math.round((G.cash - shipCost) * 100) / 100;
+  ledger(G, 'op', shipCost, chosen.mode === 'own' ? 'شحن بسفننا' : 'شحن بشركة');
   X.offers = X.offers.filter(x => x.id !== o.id);
   const missing = plan.missing;
+  const shipItems = plan.lines.map(l => ({ productId: l.productId, qty: l.qty, have: Math.min(l.have, l.qty), collected: Math.min(l.have, l.qty), unitPrice: l.unitPrice, factoryIdx: l.factoryIdx, factoryType: l.factoryType, unitFx: Math.round((l.unitPrice / (o.rate || 1)) * 100) / 100 }));
   const ship = {
-    id: o.id, countryId: o.countryId, productId: o.productId, factoryType: o.factoryType, factoryIdx: plan.factoryIdx,
-    qty: o.qty, needQty: o.qty, collected: Math.min(plan.have, o.qty), unitPrice: o.unitPrice, shipCost: o.shipCost,
+    id: o.id, countryId: o.countryId, productId: o.productId, factoryType: o.factoryType, factoryIdx: plan.factoryIdx, items: shipItems,
+    qty: o.qty, needQty: o.qty, collected: Math.min(plan.have, o.qty), unitPrice: o.unitPrice, shipCost, mode: chosen.mode,
     cur: o.cur, unitFx: o.unitFx, rate0: o.rate, duty: o.duty,
     total: pay.total, deposit: pay.deposit, balance: pay.balance,
-    transitDays: o.transitDays, acceptedDay: G.day, deadlineDay: plan.deadline,
+    transitDays, acceptedDay: G.day, deadlineDay: plan.deadline,
     status: missing > 0 ? 'producing' : 'sailing',
-    arriveDay: missing > 0 ? 0 : G.day + o.transitDays
+    arriveDay: missing > 0 ? 0 : G.day + transitDays
   };
   X.ships.unshift(ship);
   // start the production run for the missing units
   let started = 0;
-  if (missing > 0 && plan.rc) {
-    const r = startJob(G, plan.factoryIdx, plan.rc.id, missing);
-    if (r.ok) started = missing;
-    else {
-      // start with whatever the raw stock allows
-      let maxQty = Infinity;
-      for (const inp of plan.rc.inputs) maxQty = Math.min(maxQty, Math.floor((G.rawStock[inp.rawId] || 0) / inp.qty));
-      if (isFinite(maxQty) && maxQty > 0) { const r2 = startJob(G, plan.factoryIdx, plan.rc.id, maxQty); if (r2.ok) started = maxQty; }
-    }
+  for (const ln of plan.lines) {
+    if (!ln.missing || !ln.rc || ln.factoryIdx < 0) continue;
+    const r = startJob(G, ln.factoryIdx, ln.rc.id, ln.missing);
+    if (r.ok) { started += ln.missing; continue; }
+    let maxQty = Infinity;
+    for (const inp of ln.rc.inputs) maxQty = Math.min(maxQty, Math.floor((G.rawStock[inp.rawId] || 0) / inp.qty));
+    if (isFinite(maxQty) && maxQty > 0) { const r2 = startJob(G, ln.factoryIdx, ln.rc.id, maxQty); if (r2.ok) started += maxQty; }
   }
   notify(G, 'good', 'عربون ' + money(pay.deposit) + ' دخل الكاش على شحنة ' + fmt(o.qty) + ' ' + PROD[o.productId].name + ' لـ' + EXP(o.countryId).name + ' — الباقي ' + money(pay.balance) + ' عند الوصول' +
     (missing > 0 ? '، ومحتاج تنتج ' + fmt(missing) + ' عبوة قبل يوم ' + plan.deadline + '.' : ' يوم ' + ship.arriveDay + '.'));
-  return { ok: true, arriveDay: ship.arriveDay, deadlineDay: plan.deadline, shipCost: o.shipCost, missing, started, rawShort: plan.rawShort, deposit: pay.deposit, balance: pay.balance, total: pay.total };
+  return { ok: true, arriveDay: ship.arriveDay, deadlineDay: plan.deadline, shipCost, mode: chosen.mode, missing, started, rawShort: plan.rawShort, deposit: pay.deposit, balance: pay.balance, total: pay.total };
 }
 
 function refuseExport(G, offerId) {
@@ -1566,11 +1929,16 @@ function settleExports(G) {
   const out = [], keep = [];
   for (const s of X.ships) {
     if (s.status === 'producing') {
-      const avail = factoryFinished(G, s.productId).qty;
-      if (avail > 0) {
-        const take = Math.min(avail, (s.needQty || s.qty) - (s.collected || 0));
-        if (take > 0) { takeFactoryFinished(G, s.productId, take); s.collected = (s.collected || 0) + take; }
+      for (const it of (s.items && s.items.length ? s.items : [{ productId: s.productId, qty: s.needQty || s.qty, collected: s.collected || 0 }])) {
+        const avail = factoryFinished(G, it.productId).qty;
+        const owed = (it.qty || 0) - (it.collected || 0);
+        if (avail > 0 && owed > 0) {
+          const take = Math.min(avail, owed);
+          takeFactoryFinished(G, it.productId, take);
+          it.collected = (it.collected || 0) + take;
+        }
       }
+      if (s.items) s.collected = s.items.reduce((a, it) => a + (it.collected || 0), 0);
       if ((s.collected || 0) >= (s.needQty || s.qty)) {
         s.status = 'sailing';
         s.arriveDay = G.day + (s.transitDays || 4);
@@ -1588,6 +1956,8 @@ function settleExports(G) {
     const cash = Math.round(((onTime ? gross : gross * 0.6) - (s.deposit || 0)) * 100) / 100;
     G.cash = Math.round((G.cash + cash) * 100) / 100;
     X.totalRevenue += cash;
+    X.unitsByCountry = X.unitsByCountry || {};
+    X.unitsByCountry[s.countryId] = (X.unitsByCountry[s.countryId] || 0) + (s.qty || 0);
     X.totalProfit += cash - s.shipCost;
     G.stats.exportRevenue = (G.stats.exportRevenue || 0) + cash;
     const c = EXP(s.countryId);
@@ -1778,7 +2148,7 @@ function advanceDay(G) {
     for (const [pid, lots] of Object.entries(store.inv)) {
       const keep = [];
       for (const lot of lots) {
-        if (lot.expiryDay && lot.expiryDay <= G.day) { wasteCost += lot.qty * lot.unitCost; wasteUnits += lot.qty; }
+        if (lot.expiryDay && lot.expiryDay <= G.day) { const w = lot.qty * lot.unitCost * (1 - techBonus(G, 'waste')); wasteCost += w; wasteUnits += lot.qty; }
         else keep.push(lot);
       }
       store.inv[pid] = keep;
@@ -1787,7 +2157,7 @@ function advanceDay(G) {
     if (wasteUnits > 0) notify(G, 'warn', 'تلف ' + wasteUnits + ' وحدة منتهية الصلاحية في ' + store.name + ' (تكلفة ' + fmt(wasteCost) + ' ج.م).');
     // fixed costs
     line.rent = store.rent;
-    line.utilities = store.open ? store.util : 0;
+    line.utilities = store.open ? Math.round(store.util * (1 - techBonus(G, 'utilities'))) : 0;
     line.salaries = store.open ? payrollFor(G, store) : 0;
     line.handling = Math.round(line.unitsSold * CFG.handlingPerUnit * 100) / 100;
     line.net = line.revenue - line.cogs - line.waste - line.rent - line.utilities - line.salaries - line.handling;
@@ -1827,12 +2197,24 @@ function advanceDay(G) {
     rep.other += wages;
   }
 
+  // property rent + the logistics company's contracts
+  const rentIn = propertyRent(G), logiIn = logiCompanyIncome(G);
+  if (rentIn || logiIn) {
+    G.cash += rentIn + logiIn;
+    rep.other -= (rentIn + logiIn);
+    rep.rentIncome = rentIn; rep.logiIncome = logiIn;
+  }
+
   // brand awareness drift + executive payroll
   syncCapacity(G);
   stepBrand(G);
   stepRivals(G, r);
   const execPay = execPayroll(G);
   if (execPay) { G.cash -= execPay; rep.other += execPay; rep.execPay = execPay; }
+
+  // sea fleet upkeep
+  const shipPay = shipUpkeep(G);
+  if (shipPay) { G.cash -= shipPay; rep.other += shipPay; rep.shipUpkeep = shipPay; }
 
   // logistics: warehouse rent + fleet fuel
   const logi = logisticsDaily(G);
@@ -1848,6 +2230,7 @@ function advanceDay(G) {
     rep.loanPay += pay; rep.interest += interest;
     if (G.loan.balance <= 0.5) { G.loan = null; notify(G, 'good', 'تم سداد القرض بالكامل. البنك بيباركلك!'); }
   }
+  if ((G.whDebt || []).length) payWarehouseDebts(G, rep);
   if (G.promo && G.promo.endDay < G.day) { G.promo = null; }
 
   const taxHit = (G.events || []).some(e => e.key === 'taxHike' && e.endDay >= G.day) ? Math.round(rep.revenue * 0.03) : 0;
@@ -2205,7 +2588,12 @@ function buyLoyalty(G) {
 }
 function branchCount(G) { return G.stores.filter(s => !s.isMain).length; }
 /* no cap: the only limit is the price, which grows 60% with every branch */
-function branchCostAt(n) { return Math.round(20000 * Math.pow(1.6, n) / 1000) * 1000; }
+/* Branch price: cost(n) = 20,000 × 1.75^n, rounded to the nearest 1,000.
+   A smooth curve, deliberately steep: branch 2 = 1.75x, branch 5 ≈ 9.4x,
+   branch 10 ≈ 134x the first. Warehouses stay flat; branches are the
+   expansion that has to hurt. */
+const BRANCH_GROWTH = 1.75;
+function branchCostAt(n) { return Math.round(CFG.branchCost * Math.pow(BRANCH_GROWTH, Math.max(0, n)) / 1000) * 1000; }
 function nextBranchCost(G) { return branchCostAt(branchCount(G)); }
 function canOpenBranch(G) { return G.stage >= 2; }
 function uniqueBranchName(G, gov) {
@@ -2288,7 +2676,7 @@ function plantCrop(G, cropId, plotIdx) {
 const WHOLESALE_RATE = 0.85;
 function harvestYield(G, plot) {
   const c = CROP[plot.cropId];
-  return Math.round(c.yieldPerPlot * (1 + 0.1 * (G.farm ? G.farm.machinery : 0)));
+  return Math.round(c.yieldPerPlot * (1 + 0.1 * (G.farm ? G.farm.machinery : 0)) * (1 + techBonus(G, 'harvest')));
 }
 function harvestValue(G, plot, mode) {
   const c = CROP[plot.cropId];
@@ -2520,7 +2908,7 @@ function factoryCapacity(f) {
   return Math.round(factoryCapacityRaw(f) * (f._capMult || 1));
 }
 function syncCapacity(G) {
-  const m = 1 + execBonus(G, 'capacity');
+  const m = (1 + execBonus(G, 'capacity')) * (1 + techBonus(G, 'capacity'));
   (G.factories || []).forEach(f => { f._capMult = m; });
   return m;
 }
@@ -2646,8 +3034,14 @@ function load() {
     if (G.exports && G.exports.offers) G.exports.offers = G.exports.offers.filter(o => o.factoryType);
     if (!G.macro) G.macro = newMacro();
     if (!G.logistics) G.logistics = newLogistics();
+    if (!G.whDebt) G.whDebt = [];
     if (!G.execs) G.execs = {};
     if (!G.responses) G.responses = {};
+    if (!G.rnd) G.rnd = { techs: {}, spent: 0 };
+    if (!G.properties) G.properties = [];
+    if (!G.holding) G.holding = { name: 'المجموعة القابضة', acquired: [] };
+    if (!G.logiCompany) G.logiCompany = { owned: false, contracts: [] };
+    if (!G.ships) G.ships = { owned: 0 };
     if (!G.brand) G.brand = { name: 'إمبراطورية السوق', pos: 'standard', awareness: 0, loyalty: 0 };
     if (!G.campaigns) G.campaigns = [];
     if (!G.strategy) G.strategy = {};
@@ -2683,6 +3077,7 @@ const TABS = [
   ['suppliers', 'الموردون', 'suppliers'],
   ['inventory', 'المخزون', 'inventory'],
   ['store', 'المتاجر والموظفون', 'store'],
+  ['group', 'المجموعة', 'store'],
   ['world', 'السوق والمنافسين', 'products'],
   ['hr', 'الفريق والبراند', 'store'],
   ['economy', 'الاقتصاد', 'finance'],
@@ -2717,7 +3112,7 @@ const statFont = (txt) => {
   if (n <= 16) return 8.8;
   return 8;
 };
-const stat = (label, value, cls) => '<div class="stat ' + (cls || '') + '"><span>' + label + '</span><strong style="font-size:' + statFont(value) + 'px">' + value + '</strong></div>';
+const stat = (label, value, cls, full) => '<div class="stat ' + (cls || '') + '"' + (full ? ' title="' + full + '"' : '') + '><span>' + label + '</span><strong style="font-size:' + statFont(value) + 'px">' + value + '</strong></div>';
 
 function netTrend() {
   const h = G.history.slice(0, 14).reverse();
@@ -2770,9 +3165,9 @@ function renderHeader() {
     '</div></div>',
     '<div class="kpis">',
     stat('اليوم', G.day),
-    stat('الكاش', fmt(G.cash)),
-    stat('صافي الثروة', fmt(nw)),
-    stat('ربح آخر يوم', fmt(todayNet), todayNet >= 0 ? 'good' : 'bad'),
+    stat('الكاش', shortNum(G.cash), '', moneyFull(G.cash)),
+    stat('صافي الثروة', shortNum(nw), '', moneyFull(nw)),
+    stat('ربح آخر يوم', shortNum(todayNet), todayNet >= 0 ? 'good' : 'bad', moneyFull(todayNet)),
     '</div>',
     '<div class="daybar"><i style="width:' + (G.speed ? pct : 0) + '%"></i></div>',
     '<div class="buildline">' + BUILD + '</div>'
@@ -2823,7 +3218,7 @@ function viewHome() {
     '<div class="warnrow"><strong>' + s.store + '</strong><span>' + s.low.map(x => x.name + ' <b>' + x.have + '/' + x.need + '</b>').join('، ') + (s.count > s.low.length ? ' +' + (s.count - s.low.length) : '') + '</span></div>'
   ).join('');
   const orders = G.orders.filter(o => !o.received).map(o =>
-    '<div class="warnrow"><strong>' + SUP[o.supplierId].name.ar + '</strong><span>' + fmt(o.total) + ' ج.م · يوصل يوم ' + o.etaDay + '</span></div>'
+    '<div class="warnrow"><strong>' + SUP[o.supplierId].name.ar + '</strong><span>' + shortNum(o.total) + ' ج.م · يوصل يوم ' + o.etaDay + '</span></div>'
   ).join('');
   const events = G.events.filter(e => e.endDay >= G.day).map(e =>
     '<div class="warnrow"><strong>' + EVENTS[e.key].name.ar + '</strong><span>' + EVENTS[e.key].desc.ar + ' · لحد يوم ' + e.endDay + '</span></div>'
@@ -2877,7 +3272,7 @@ function viewProducts() {
     const status = stock < 0.5 ? chip('نفد', 'bad') : (stock < dem ? chip('هيخلص النهاردة', 'warn') : chip('متوفر', 'good'));
     return [
       '<div class="prow" data-row="' + p.id + '" data-name="' + p.name + '" data-cat="' + p.category + '">',
-      '<div class="pinfo"><strong>' + p.name + '</strong><small>' + p.unit + ' · تكلفة ' + fmt(p.cost) + ' · سوق ' + fmt(p.marketPrice) + '</small></div>',
+      '<div class="pinfo"><strong>' + p.name + '</strong><small>' + p.unit + ' · تكلفة ' + shortNum(p.cost) + ' · سوق ' + fmt(p.marketPrice) + '</small></div>',
       '<div class="pprice"><input type="number" min="0" step="1" data-inp="price" data-pid="' + p.id + '" value="' + price + '"><span>ج.م</span></div>',
       '<div class="pnums">',
       '<div><span>هامش</span><b class="v-margin">' + margin.toFixed(0) + '%</b></div>',
@@ -3003,11 +3398,11 @@ function govPicker() {
       '<p class="muted small">' + g.note + '</p>' +
       '<div class="govmeta">' +
       '<span>طلب <b>×' + g.demand.toFixed(2) + '</b></span>' +
-      '<span>إيجار+فواتير <b>' + fmt(g.rent + g.util) + '</b>/اليوم</span>' +
+      '<span>إيجار+فواتير <b>' + shortNum(g.rent + g.util) + '</b>/اليوم</span>' +
       '<span><b>' + govCompLabel(g.comp) + '</b> ×' + g.comp.toFixed(2) + '</span>' +
       '</div>' +
       '<div class="govmeta"><span>بيبيع أكتر: <b>' + g.loves.map(k => CATNAME[k]).join('، ') + '</b></span></div>' +
-      '<button class="btn sm" data-a="openbranch" data-v="' + g.id + '">افتح هنا · ' + fmt(cost) + '</button>' +
+      '<button class="btn sm" data-a="openbranch" data-v="' + g.id + '">افتح هنا · ' + shortNum(cost) + '</button>' +
       '</div>';
   }).join('');
   return [
@@ -3130,7 +3525,7 @@ function storeCard(store, opts) {
     const cost = Math.round(u.baseCost * Math.pow(1.65, lvl));
     return '<div class="upg"><div><strong>' + u.name.ar + '</strong><small>' + u.blurb.ar + '</small></div>' +
       '<div class="upgright">' + chip(lvl + '/' + u.maxLevel) +
-      (maxed ? '<span class="mini">أقصى مستوى</span>' : '<button class="mini ' + (locked ? 'off' : '') + '" data-a="upgrade" data-store="' + store.id + '" data-v="' + u.id + '">' + (locked ? 'المرحلة 2' : 'ترقية · ' + fmt(cost)) + '</button>') +
+      (maxed ? '<span class="mini">أقصى مستوى</span>' : '<button class="mini ' + (locked ? 'off' : '') + '" data-a="upgrade" data-store="' + store.id + '" data-v="' + u.id + '">' + (locked ? 'المرحلة 2' : 'ترقية · ' + shortNum(cost)) + '</button>') +
       '</div></div>';
   }).join('');
   const staff = store.staff.map(e =>
@@ -3158,7 +3553,7 @@ function storeCard(store, opts) {
       const t = tierOf(store), next = TIER_NEXT[store.tier || 'grocery'];
       const up = store.upgrading;
       return '<div class="tierbox"><div class="row-between"><span>التصنيف: <b>' + t.name + '</b></span>' +
-        (up ? chip('بيتبني · ' + up.daysLeft + ' يوم', 'warn') : (next ? '<button class="mini" data-a="tierup" data-store="' + store.id + '">رقّي لـ' + TIER[next].name + ' · ' + fmt(tierCost(G, store)) + '</button>' : chip('أعلى تصنيف', 'good'))) +
+        (up ? chip('بيتبني · ' + up.daysLeft + ' يوم', 'warn') : (next ? '<button class="mini" data-a="tierup" data-store="' + store.id + '">رقّي لـ' + TIER[next].name + ' · ' + shortNum(tierCost(G, store)) + '</button>' : chip('أعلى تصنيف', 'good'))) +
         '</div><p class="muted small">' + t.note + '</p></div>';
     })()) +
     (store.gov ? '<div class="govline">' + (function () {
@@ -3231,6 +3626,59 @@ function viewStore() {
 
 
 
+
+/* ---------- holding group: R&D, real estate, acquisitions, logistics company ---------- */
+function viewGroup() {
+  const h = holdingOf(G);
+  const techs = TECHS.map(t => {
+    const done = hasTech(G, t.id);
+    const locked = t.needs && !hasTech(G, t.needs);
+    return '<div class="execrow"><div class="row-between"><strong>' + t.name + '</strong>' +
+      (done ? chip('متطوّرة', 'good') : locked ? chip('محتاجة ' + TECH[t.needs].name, 'warn') : chip(money(t.cost))) + '</div>' +
+      '<small class="muted">' + t.note + '</small>' +
+      '<div class="rowgap">' + (done ? '' : '<button class="btn sm ' + (locked ? '' : 'primary') + '" data-a="research" data-v="' + t.id + '"' + (locked ? ' disabled' : '') + '>ابحث</button>') + '</div></div>';
+  }).join('');
+  const props = propsOf(G).map(p => {
+    const d = PROP[p.type];
+    return '<div class="warnrow"><strong>' + d.name + '</strong><span>' + money(d.rent) + '/يوم · قيمته دلوقتي ' + money(propertyValue(G, p)) +
+      ' · <button class="lnk" data-a="sellprop" data-v="' + p.id + '">بيع</button></span></div>';
+  }).join('');
+  const buyProps = PROPERTIES.map(d => '<div class="execrow"><div class="row-between"><strong>' + d.name + '</strong>' + chip(money(d.cost)) + '</div>' +
+    '<small class="muted">' + d.note + ' · ' + money(d.rent) + ' في اليوم</small>' +
+    '<div class="rowgap"><button class="btn sm primary" data-a="buyprop" data-v="' + d.id + '">اشتري</button></div></div>').join('');
+  const rivals = rivalsOf(G).map(v => '<div class="warnrow"><strong>' + v.name + '</strong><span>حصة ' + fmt1(v.share) + '% · استحواذ بـ ' +
+    money(acquisitionCost(G, v.id)) + ' · <button class="lnk" data-a="acquire" data-v="' + v.id + '">استحوذ</button></span></div>').join('')
+    || '<p class="muted small">مفيش منافسين متبقّيين — السوق تحت إيدك.</p>';
+  const acquired = h.acquired.length ? h.acquired.map(a => '<div class="warnrow"><strong>' + a.name + '</strong><span>حصة ' + fmt1(a.share) + '% · اشتريتها يوم ' + a.day + '</span></div>').join('') : '';
+  const lc = logiCompanyOf(G);
+  const contracts = LOGI_CONTRACTS.map(c => '<div class="execrow"><div class="row-between"><strong>' + c.name + '</strong>' + chip(money(c.cost)) + '</div>' +
+    '<small class="muted">' + money(c.daily) + ' في اليوم لمدة ' + c.days + ' يوم</small>' +
+    '<div class="rowgap"><button class="btn sm primary" data-a="logicontract" data-v="' + c.id + '">وقّع العقد</button></div></div>').join('');
+  const activeContracts = (lc.contracts || []).filter(x => x.endDay >= G.day).map(x =>
+    '<div class="warnrow"><strong>' + (LOGI_CONTRACTS.find(c => c.id === x.kind) || {}).name + '</strong><span>' + money(x.daily) + '/يوم · باقي ' + Math.max(0, x.endDay - G.day) + ' يوم</span></div>').join('');
+  return [
+    '<section class="card"><h1>المجموعة</h1><p class="muted">بحث وتطوير، عقارات بتدرّ إيجار، استحواذ على المنافسين، وشركة لوجستية بتوقّع عقود.</p></section>',
+    '<section class="card"><h2>المجموعة القابضة</h2>',
+    '<div class="rowgap"><input type="text" class="qtyin" data-inp="holdingname" value="' + (h.name || '') + '" maxlength="40"><button class="btn sm" data-a="saveholding">حفظ الاسم</button></div>',
+    '<div class="grid2 tight" style="margin-top:8px">',
+    stat('شركات مستحوذ عليها', h.acquired.length),
+    stat('بونص الطلب من الاستحواذ', '+' + Math.round(acquisitionBonus(G) * 100) + '%'),
+    stat('إيجار العقارات/يوم', moneyS(propertyRent(G))),
+    stat('دخل الشركة اللوجستية/يوم', moneyS(logiCompanyIncome(G))),
+    '</div></section>',
+    '<section class="card"><h2>البحث والتطوير</h2>' + techs +
+    '<p class="muted small">إجمالي اللي اتصرف على البحث: ' + money(rndOf(G).spent || 0) + '</p></section>',
+    '<section class="card"><h2>العقارات</h2>' + (props || '<p class="muted small">مفيش عقارات — اشتري أرض أو مول وهيبتدي إيجار يومي.</p>') + buyProps + '</section>',
+    '<section class="card"><h2>الاستحواذات</h2>' + rivals + (acquired ? '<h3>تحت المجموعة</h3>' + acquired : '') +
+    '<p class="muted small">الاستحواذ بيشيل ضغط المنافس من السوق ويزوّد طلبك، وبيكلّف حسب حجم حصته وقيمة شركتك.</p></section>',
+    '<section class="card"><h2>الشركة اللوجستية</h2>' +
+    (lc.owned
+      ? '<p class="muted small">عندك شركة لوجستية بـ' + (lc.trucks || 0) + ' شاحنة — بتخصم 25% من تكاليف نقل بضاعتك وبتنفّذ عقود خارجية.</p>' + contracts + (activeContracts ? '<h3>عقود شغالة</h3>' + activeContracts : '')
+      : '<p class="muted small">تأسيس شركة لوجستية بـ260,000 يخليك تنقل بضاعتك أرخص 25% وتوقّع عقود توصيل بدخل يومي.</p><button class="btn primary" data-a="buycompany">أسّس الشركة · 260,000</button>') +
+    '</section>'
+  ].join('');
+}
+
 /* ---------- world: events, responses, rivals ---------- */
 function viewWorld() {
   const evs = activeEvents(G);
@@ -3272,8 +3720,8 @@ function viewHR() {
       '<small class="muted">' + e.note + ' · ' + money(e.salary * ((h && h.level) || 1)) + '/يوم</small>' +
       '<div class="rowgap">' +
       (h
-        ? '<button class="btn sm" data-a="promoteexec" data-v="' + e.id + '">ترقية · ' + fmt(e.salary * 4 * (h.level || 1)) + '</button><button class="btn sm bad" data-a="fireexec" data-v="' + e.id + '">استغناء</button>'
-        : '<button class="btn sm primary" data-a="hireexec" data-v="' + e.id + '">تعيين · مقدم ' + fmt(e.salary * 6) + '</button>') +
+        ? '<button class="btn sm" data-a="promoteexec" data-v="' + e.id + '">ترقية · ' + shortNum(e.salary * 4 * (h.level || 1)) + '</button><button class="btn sm bad" data-a="fireexec" data-v="' + e.id + '">استغناء</button>'
+        : '<button class="btn sm primary" data-a="hireexec" data-v="' + e.id + '">تعيين · مقدم ' + shortNum(e.salary * 6) + '</button>') +
       '</div></div>';
   }).join('');
   const camps = (G.campaigns || []).filter(c => c.endDay >= G.day).map(c => {
@@ -3318,26 +3766,56 @@ function viewLogistics() {
     const eta = deliveryEta(G, sp, 1000);
     return '<tr><td>' + sp.name.ar + '</td><td class="num">' + sp.leadDays + ' يوم</td><td class="num ' + (eta < sp.leadDays ? 'good' : '') + '">' + eta + ' يوم</td><td class="num">' + money(orderFee(G, sp, 1000)) + '</td></tr>';
   }).join('');
-  const whRows = l.warehouses.length ? l.warehouses.map((w, i) =>
-    '<tr><td>' + (w.cold ? 'مخزن تبريد' : 'مخزن جاف') + ' ' + (i + 1) + '</td><td class="num">' + fmt(w.cap) + '</td><td class="num">' + money(w.cold ? 380 : 220) + '/يوم</td></tr>').join('')
-    : '<tr><td colspan="3" class="muted">مفيش مخازن — سعة الخام الافتراضية ' + fmt(LOGI.rawBaseCap) + ' وحدة.</td></tr>';
+  const ownedRows = WH_TYPES.filter(t => whCount(G, t.id) > 0).map(t => {
+    const n = whCount(G, t.id);
+    return '<tr><td>' + t.name + '<small class="muted"> ×' + fmt(n) + '</small></td>' +
+      '<td class="num">' + shortNum(t.cap) + '</td>' +
+      '<td class="num">' + shortNum(t.cap * n) + '</td>' +
+      '<td class="num">' + shortNum(t.rent * n) + '/يوم</td></tr>';
+  }).join('');
+  const whTable = ownedRows
+    ? '<table class="stmt"><tr class="bold"><td>النوع</td><td class="num">سعة الواحد</td><td class="num">إجمالي السعة</td><td class="num">إيجار</td></tr>' + ownedRows + '</table>'
+    : '<p class="muted small">مفيش مخازن لسه — السعة الافتراضية ' + shortNum(LOGI.rawBaseCap) + ' وحدة بس. اشترِ من تحت.</p>';
+  const buyRows = WH_TYPES.map(t => {
+    const q = whQtyOf(t.id);
+    const owned = whCount(G, t.id);
+    const mode = whModeOf(t.id);
+    const plan = whFinance(G, t.id, q, mode);
+    const short = plan.down > G.cash;
+    return '<div class="cartrow rawrow" data-whrow="' + t.id + '">' +
+      '<div class="rawhead"><div class="rawinfo"><strong>' + t.name + '</strong>' +
+        '<small>' + shortNum(t.cap) + ' وحدة للواحد · ' + shortNum(t.cost) + ' ج.م · إيجار ' + shortNum(t.rent) + '/يوم' +
+        (owned ? ' · عندك ' + fmt(owned) : '') + '</small></div>' +
+        '<div class="qbuy"><input type="text" inputmode="numeric" autocomplete="off" data-inp="whqty" data-wh="' + t.id + '" value="' + q + '">' +
+        '<button class="btn sm' + (short ? ' off' : ' primary') + '" data-a="buywh" data-v="' + t.id + '" data-n="' + q + '" data-mode="' + mode + '">اشتري · ' + shortNum(plan.total) + '</button></div></div>' +
+      '<div class="rawfoot"><div class="qquick">' + [1, 10, 100, 1000].map(n => '<button class="qbtn" data-a="whset" data-v="' + t.id + '" data-q="' + n + '">' + n + '</button>').join('') + '</div>' +
+      '<div class="paymodes">' + ['cash', 'inst', 'loan'].map(m => '<button class="echip' + (mode === m ? ' on' : '') + '" data-a="whmode" data-v="' + t.id + '" data-m="' + m + '">' + WH_FINANCE[m].name + '</button>').join('') + '</div>' +
+      '<div class="rawnote' + (short ? ' bad' : '') + '" data-whnote="' + t.id + '">' + whNote(t.id, q, mode) + '</div></div></div>';
+  }).join('');
+  const debts = whDebts(G);
+  const debtCard = debts.length ? '<section class="card"><div class="row-between"><h2>أقساط المخازن</h2>' + chip(shortNum(whDebtBalance(G)) + ' متبقي', 'warn') + '</div>' +
+    '<p class="muted small">بيتخصم ' + shortNum(whDebtDaily(G)) + ' ج.م من الكاش كل يوم لحد ما تقفل، والرصيد المتبقي محسوب في الالتزامات في الميزانية.</p>' +
+    '<table class="stmt"><tr class="bold"><td>الدفعة</td><td class="num">متبقي</td><td class="num">في اليوم</td></tr>' +
+    debts.slice(0, 12).map(d => '<tr><td>' + d.name + '<small class="muted"> · ' + (d.kind === 'loan' ? 'قرض بنكي' : 'تقسيط') + '</small></td><td class="num">' + shortNum(d.balance) + '</td><td class="num">' + shortNum(d.daily) + '</td></tr>').join('') +
+    '</table></section>' : '';
   const rep = G.lastReport;
   return [
     '<section class="card"><h1>اللوجستيات</h1><p class="muted">المخازن بتحدد سعة الخام، والأسطول بيحدد سرعة التوريد وتكلفة النقل. كل رقم هنا بيتخصم من كاشك فعلًا.</p></section>',
     '<section class="card"><h2>الشبكة</h2><div class="grid2 tight">',
-    stat('سعة الخام', fmt(used) + ' / ' + fmt(cap)),
-    stat('سعة التبريد', fmt(coldCap(G))),
+    stat('سعة الخام', shortNum(used) + ' / ' + shortNum(cap)),
+    stat('سعة التبريد', shortNum(coldCap(G))),
+    stat('عدد المخازن', fmt(whTotal(G))),
     stat('الشاحنات', l.trucks + ' · ' + fmt(fleetCap(G)) + ' وحدة/يوم'),
-    stat('تكلفة يومية', money(daily.total)),
+    stat('تكلفة يومية', moneyS(daily.total), '', moneyFull(daily.total)),
     '</div>',
     '<p class="muted small">إيجار المخازن ' + money(daily.rent) + ' + سولار الأسطول ' + money(daily.fuel) + ' في اليوم، وبيتحسبوا مع المصروفات كل يوم.</p>',
     '<div class="rowgap">',
-    '<button class="btn sm" data-a="buywh" data-v="dry">مخزن · ' + fmt(nextWarehouseCost(G, false)) + '</button>',
-    '<button class="btn sm" data-a="buywh" data-v="cold">مخزن تبريد · ' + fmt(nextWarehouseCost(G, true)) + '</button>',
-    '<button class="btn sm primary" data-a="buytruck">شاحنة · ' + fmt(LOGI.truckCost) + '</button>',
+    '<button class="btn sm primary" data-a="buytruck">شاحنة · ' + shortNum(LOGI.truckCost) + '</button>',
     l.trucks ? '<button class="btn sm" data-a="selltruck">بيع شاحنة</button>' : '',
     '</div></section>',
-    '<section class="card"><h2>المخازن</h2><table class="stmt"><tr class="bold"><td>المخزن</td><td class="num">سعة</td><td class="num">إيجار</td></tr>' + whRows + '</table></section>',
+    '<section class="card"><div class="row-between"><h2>المخازن عندك</h2>' + chip(fmt(whTotal(G)) + ' مخزن', 'good') + '</div>' + whTable + '</section>',
+    debtCard,
+    '<section class="card"><h2>وسّع المخازن</h2><p class="muted small">المستودع الواحد بيوصل 50 مليون وحدة، والسعر والإيجار بيكبروا مع السعة. تقدر تشتري كذا واحد مرة واحدة — اكتب العدد أو دوس 10 / 100 / 1000، والتكلفة الإجمالية بتظهر قبل ما تشتري.</p>' + buyRows + '</section>',
     '<section class="card"><h2>التوريد</h2>',
     '<table class="stmt"><tr class="bold"><td>المورد</td><td class="num">المدة الأساسية</td><td class="num">مع أسطولك</td><td class="num">مصاريف طلب</td></tr>' + supRows + '</table>',
     '<p class="muted small">نقل 1,000 وحدة من مصنع للمتجر يكلّف دلوقتي ' + money(fee1000) + ' — كل شاحنة بتخفّض تكلفة الوحدة.</p></section>',
@@ -3393,10 +3871,10 @@ function viewDash() {
   return [
     '<section class="card"><h1>لوحة الإدارة</h1><p class="muted">كل رقم هنا مقروء من لعبتك دلوقتي — مش تقديرات.</p></section>',
     '<section class="card"><h2>المؤشرات</h2><div class="grid2 tight">',
-    stat('صافي الثروة', money(netWorth(G))),
-    stat('الكاش', money(G.cash)),
-    stat('إيراد 30 يوم', money(is30.revenue)),
-    stat('صافي ربح 30 يوم', money(is30.net)),
+    stat('صافي الثروة', moneyS(netWorth(G)), '', moneyFull(netWorth(G))),
+    stat('الكاش', moneyS(G.cash), '', moneyFull(G.cash)),
+    stat('إيراد 30 يوم', moneyS(is30.revenue), '', moneyFull(is30.revenue)),
+    stat('صافي ربح 30 يوم', moneyS(is30.net), is30.net >= 0 ? 'good' : 'bad', moneyFull(is30.net)),
     stat('الموظفون', fmt(staff)),
     stat('الفروع', G.stores.length),
     stat('المصانع', G.factories.length),
@@ -3486,7 +3964,7 @@ function viewEconomy() {
 }
 function statementRows(rows) {
   return '<table class="stmt">' + rows.map(([label, val, cls]) =>
-    '<tr class="' + (cls || '') + '"><td>' + label + '</td><td class="num ' + (val < 0 ? 'bad' : '') + '">' + money(val) + '</td></tr>').join('') + '</table>';
+    '<tr class="' + (cls || '') + '"><td>' + label + '</td><td class="num ' + (val < 0 ? 'bad' : '') + '">' + moneyFull(val) + '</td></tr>').join('') + '</table>';
 }
 
 function viewFinance() {
@@ -3553,7 +4031,7 @@ function viewExpansion() {
     '<section class="card"><h1>التوسّع</h1><p class="muted">سوبرماركت، عروض، ولاء، وفرع تاني.</p></section>',
     '<section class="card"><h2>المرحلة الثانية</h2>',
     G.stage >= 2 ? '<p class="good">إنت في المرحلة الثانية — السوبرماركت شغّال.</p>' :
-      '<p class="muted small">تحويل البقالة لسوبرماركت بـ ' + money(CFG.stage2Cost) + ' يفتح: صالة أوسع، عروض، برنامج ولاء، فرع تاني، مزارع ومصانع.</p><button class="btn primary" data-a="stage2">وسّع لسوبرماركت · ' + fmt(CFG.stage2Cost) + '</button>',
+      '<p class="muted small">تحويل البقالة لسوبرماركت بـ ' + money(CFG.stage2Cost) + ' يفتح: صالة أوسع، عروض، برنامج ولاء، فرع تاني، مزارع ومصانع.</p><button class="btn primary" data-a="stage2">وسّع لسوبرماركت · ' + shortNum(CFG.stage2Cost) + '</button>',
     '</section>',
     '<section class="card"><h2>عروض وولاء</h2>',
     '<div class="grid2 tight">',
@@ -3561,23 +4039,23 @@ function viewExpansion() {
     stat('مستوى الولاء', G.loyalty + ' / ' + CFG.loyaltyMax),
     '</div>',
     '<div class="rowgap wrap">',
-    '<button class="btn sm" data-a="promo">عرض ترويجي · ' + fmt(CFG.promoCost) + ' (+30% طلب 5 أيام)</button>',
-    '<button class="btn sm" data-a="loyalty">برنامج ولاء · ' + fmt(CFG.loyaltyCost) + ' (+8% دائم)</button>',
+    '<button class="btn sm" data-a="promo">عرض ترويجي · ' + shortNum(CFG.promoCost) + ' (+30% طلب 5 أيام)</button>',
+    '<button class="btn sm" data-a="loyalty">برنامج ولاء · ' + shortNum(CFG.loyaltyCost) + ' (+8% دائم)</button>',
     '</div></section>',
     '<section class="card"><h2>الفروع</h2>',
     G.stores.filter(st => !st.isMain).length
       ? G.stores.filter(st => !st.isMain).map(st => {
           const g = GOV[st.gov];
           const t = tierOf(st), next = TIER_NEXT[st.tier || 'grocery'];
-          return '<div class="warnrow"><div><strong>' + st.name + '</strong><small class="muted small">' + (g ? g.name : '—') + ' · ' + t.name + ' · صافي أمس ' + fmt(st.lastNet) + ' · إيجار ' + money(st.rent + st.util) + '</small>' +
+          return '<div class="warnrow"><div><strong>' + st.name + '</strong><small class="muted small">' + (g ? g.name : '—') + ' · ' + t.name + ' · صافي أمس ' + shortNum(st.lastNet) + ' · إيجار ' + money(st.rent + st.util) + '</small>' +
             (st.upgrading ? '<div class="muted small">ترقية لـ' + TIER[st.upgrading.to].name + ' · باقي ' + st.upgrading.daysLeft + ' يوم</div>'
-              : next ? '<button class="mini" data-a="tierup" data-store="' + st.id + '">رقّي لـ' + TIER[next].name + ' · ' + fmt(tierCost(G, st)) + '</button>' : '') +
+              : next ? '<button class="mini" data-a="tierup" data-store="' + st.id + '">رقّي لـ' + TIER[next].name + ' · ' + shortNum(tierCost(G, st)) + '</button>' : '') +
             '</div></div>';
         }).join('')
       : '<p class="muted small">مفيش فروع لسه. أول فرع بـ ' + money(branchCostAt(0)) + '، وكل فرع جديد أغلى من اللي قبله.</p>',
     canOpenBranch(G)
       ? '<button class="btn primary" data-a="pickgov">افتح فرع جديد · ' + money(nextBranchCost(G)) + '</button>' +
-        '<p class="muted small">مفيش حد أقصى — كل فرع جديد أغلى 60% من اللي قبله: ' + [0,1,2,3,4].map(i => fmt(branchCostAt(i))).join(' ← ') + ' ← …</p>'
+        '<p class="muted small">مفيش حد أقصى — كل فرع جديد أغلى 60% من اللي قبله: ' + [0,1,2,3,4].map(i => shortNum(branchCostAt(i))).join(' ← ') + ' ← …</p>'
       : '<p class="muted small">الفروع بتتفتح في المرحلة الثانية.</p>',
     '</section>',
     '<section class="card"><h2>التعبئة التلقائية للمتجر الأساسي</h2>',
@@ -3591,7 +4069,7 @@ function viewExpansion() {
 function viewFarms() {
   if (!G.farm) {
     return '<section class="card"><h1>المزارع</h1><p class="muted">اشتري مزرعة وأزرع طماطم وبطاطس وقمح وبرتقال، والحصاد يدخل مخزن المواد الخام للمصانع.</p>' +
-      '<button class="btn primary" data-a="buyfarm">اشتري مزرعة · ' + fmt(CFG.farmCost) + '</button></section>';
+      '<button class="btn primary" data-a="buyfarm">اشتري مزرعة · ' + shortNum(CFG.farmCost) + '</button></section>';
   }
   const f = G.farm;
   const plots = f.plots.map((p, i) => {
@@ -3625,8 +4103,8 @@ function viewFarms() {
     stat('قطع الأرض', f.plots.length),
     '</div>',
     '<div class="rowgap wrap">',
-    '<button class="btn sm" data-a="irrigation">ري · ' + fmt(CFG.irrigationCost) + '</button>',
-    '<button class="btn sm" data-a="machinery">آلات + أرض · ' + fmt(CFG.machineryCost) + '</button>',
+    '<button class="btn sm" data-a="irrigation">ري · ' + shortNum(CFG.irrigationCost) + '</button>',
+    '<button class="btn sm" data-a="machinery">آلات + أرض · ' + shortNum(CFG.machineryCost) + '</button>',
     '<button class="btn sm" data-a="farmworker">عامل · ' + CFG.farmWorkerCost + '/اليوم</button>',
     '</div></section>',
     '<section class="card"><h2>قطع الأرض</h2>' + (function () {
@@ -3686,8 +4164,8 @@ function viewFactories() {
       '<div class="workerrow"><span>عمال المصنع <b>(' + (f.workers || 0) + '/' + maxWorkers(f) + ')</b> · ' + FACTORY_WAGE + ' ج.م للعامل/يوم</span>',
       '<span class="stepper"><button data-a="factworker" data-idx="' + idx + '" data-d="-1">−</button><button data-a="factworker" data-idx="' + idx + '" data-d="1">+</button></span></div>',
       '<div class="rowgap">',
-      '<button class="btn sm" data-a="expandline" data-idx="' + idx + '">توسيع الخط · مستوى ' + (f.level + 1) + ' · ' + fmt(lineCost(f)) + '</button>',
-      '<button class="btn sm" data-a="quality" data-idx="' + idx + '">تحسين الجودة · ' + fmt(qualityCost(f)) + '</button>',
+      '<button class="btn sm" data-a="expandline" data-idx="' + idx + '">توسيع الخط · مستوى ' + (f.level + 1) + ' · ' + shortNum(lineCost(f)) + '</button>',
+      '<button class="btn sm" data-a="quality" data-idx="' + idx + '">تحسين الجودة · ' + shortNum(qualityCost(f)) + '</button>',
       '</div>',
       '<p class="muted small">كل مستوى خط بيزود الإنتاج، والتكلفة بتزيد مع كل مستوى.</p>',
       '<h3>طلب إنتاج جديد</h3>',
@@ -3711,7 +4189,7 @@ function viewFactories() {
   }).join('');
   const buyable = FACTORIES.filter(d => !G.factories.some(f => f.type === d.id)).map(d =>
     '<div class="upg">' + facArt(d.id, 30) + '<div><strong>' + d.name.ar + '</strong><small>' + d.blurb.ar + ' · ' + d.baseCapacity + ' وحدة/يوم</small></div>' +
-    '<button class="mini" data-a="buyfactory" data-v="' + d.id + '">' + fmt(d.cost) + '</button></div>').join('');
+    '<button class="mini" data-a="buyfactory" data-v="' + d.id + '">' + shortNum(d.cost) + '</button></div>').join('');
   const rawMarket = RAWS.map(r => {
     const q = rawQtyOf(r.id);
     return '<div class="cartrow rawrow">' +
@@ -3777,7 +4255,30 @@ function rawNote(id, q) {
   return 'التكلفة ' + money(cost);
 }
 function rawBuyLabel(id, q) {
-  return 'اشترِ · ' + fmt(rawCostOf(id, q));
+  return 'اشترِ · ' + shortNum(rawCostOf(id, q));
+}
+function whQtyOf(id) {
+  const q = Math.floor((UI.whQty && UI.whQty[id]) || 1);
+  return q > 0 ? q : 1;
+}
+function whModeOf(id) { return (UI.whMode && UI.whMode[id]) || 'cash'; }
+function whNote(id, q, mode) {
+  const plan = whFinance(G, id, q, mode === undefined ? whModeOf(id) : mode);
+  if (plan.down > G.cash) return 'المقدم ' + shortNum(plan.down) + ' ومفيش غير ' + shortNum(G.cash) + ' في الكاش';
+  const add = ' · بيضيف ' + shortNum(WH[id].cap * q) + ' وحدة سعة';
+  if (plan.mode === 'cash') return 'الإجمالي ' + shortNum(plan.total) + ' كاش لـ' + fmt(q) + ' مخزن' + add;
+  return plan.name + ': ' + shortNum(plan.total) + ' عليهم ' + shortNum(plan.interest) + ' فايدة' +
+    (plan.down ? ' · مقدم ' + shortNum(plan.down) : '') + ' · ' + shortNum(plan.daily) + ' في اليوم' + add;
+}
+function refreshWhRow(id) {
+  const q = whQtyOf(id);
+  const mode = whModeOf(id);
+  const plan = whFinance(G, id, q, mode);
+  const short = plan.down > G.cash;
+  const btn = document.querySelector('button[data-a="buywh"][data-v="' + id + '"]');
+  if (btn) { btn.textContent = 'اشتري · ' + shortNum(plan.total); btn.dataset.n = q; btn.dataset.mode = mode; btn.classList.toggle('off', short); btn.classList.toggle('primary', !short); }
+  const note = document.querySelector('[data-whnote="' + id + '"]');
+  if (note) { note.textContent = whNote(id, q, mode); note.classList.toggle('bad', short); }
 }
 function rawTotalText() {
   const total = RAWS.reduce((a, r) => a + rawCostOf(r.id), 0);
@@ -3808,7 +4309,7 @@ function viewGoals() {
     const locked = o.stage && G.stage < o.stage;
     return '<div class="goal ' + (done ? 'done' : '') + ' ' + (locked ? 'locked' : '') + '">' +
       '<div><strong>' + o.title.ar + '</strong><small>' + o.desc.ar + '</small></div>' +
-      '<div class="rowgap">' + chip('+' + fmt(o.reward) + ' ج.م', 'gold') + (done ? chip('تم يوم ' + G.objectives[o.id], 'good') : locked ? chip('المرحلة 2') : chip('مفتوح')) + '</div></div>';
+      '<div class="rowgap">' + chip('+' + shortNum(o.reward) + ' ج.م', 'gold') + (done ? chip('تم يوم ' + G.objectives[o.id], 'good') : locked ? chip('المرحلة 2') : chip('مفتوح')) + '</div></div>';
   }).join('');
   const doneCount = Object.keys(G.objectives).length;
   return [
@@ -3831,6 +4332,35 @@ function viewSettings() {
 /* ---------- export orders ---------- */
 function exportPending() { return (G.exports && G.exports.offers) ? G.exports.offers.length : 0; }
 function markExportsSeen() { if (G.exports && G.exports.offers) G.exports.offers.forEach(o => { o.seen = true; }); }
+function worldShareCard() {
+  const sh = exportShare(G);
+  const top = sh.rows.filter(r => r.share > 0).slice(0, 6);
+  const rows = (top.length ? top : sh.rows.slice(0, 4)).map(r =>
+    '<tr><td>' + r.name + '</td><td class="num">' + fmt(r.mine) + '</td><td class="num">' + fmt(r.market) + '</td><td class="num ' + (r.share > 0 ? 'good' : '') + '">' + fmt1(r.share) + '%</td></tr>').join('');
+  return '<section class="card"><div class="row-between"><h2>حصتك من السوق العالمي</h2>' + chip(fmt1(sh.global) + '%', sh.global > 0 ? 'good' : 'warn') + '</div>' +
+    '<div class="grid2 tight">' +
+    stat('نسبتك العالمية', fmt1(sh.global) + '%') +
+    stat('وحدات صدّرتها', fmt(sh.totalMine)) +
+    stat('حجم السوق المتاح', fmt(sh.totalMarket)) +
+    stat('دول بتشتري منك', sh.rows.filter(r => r.mine > 0).length + ' من ' + sh.rows.length) +
+    '</div>' +
+    '<div class="progbar" style="margin-top:8px"><span style="width:' + Math.min(100, sh.global) + '%"></span></div>' +
+    '<table class="stmt" style="margin-top:8px"><tr class="bold"><td>الدولة</td><td class="num">وحداتك</td><td class="num">سوقها</td><td class="num">حصتك</td></tr>' + rows + '</table>' +
+    '<p class="muted small">النسبة محسوبة على وحداتك اللي وصلت فعلًا مقابل حجم استيراد كل سوق في نفس المدة — كل ما تفتح دول وتشحن أكتر، نسبتك تكبر.</p></section>';
+}
+function fleetCard() {
+  const sh = shipsOf(G);
+  const busy = shipsBusy(G), cap = shipCapacity(G);
+  return '<section class="card"><div class="row-between"><h2>أسطول الشحن</h2>' + chip(sh.owned + ' سفينة', sh.owned ? 'good' : 'warn') + '</div>' +
+    '<div class="grid2 tight">' +
+    stat('سفن', sh.owned) +
+    stat('سعة الرحلة', fmt(cap) + ' وحدة') +
+    stat('مشغول دلوقتي', fmt(busy) + ' وحدة') +
+    stat('صيانة يومية', money(shipUpkeep(G))) +
+    '</div>' +
+    '<p class="muted small">الشحن بسفنك بيكلّف 40% من شحن الشركة (وأقل 12% لكل سفينة زيادة، لحد 45%)، بس بياخد يوم أطول. كل سفينة بتشيل ' + fmt(SHIP.capacity) + ' وحدة في الرحلة، وبتدفع صيانة ' + money(SHIP.upkeep) + ' في اليوم.</p>' +
+    '<button class="btn primary" data-a="buyship">اشتري سفينة · ' + shortNum(SHIP.cost) + '</button></section>';
+}
 function laneTable() {
   const rows = EXPORT_COUNTRIES.map(c => {
     const l = laneOf(G, c.id);
@@ -3857,7 +4387,12 @@ function viewExport() {
     const fname = FACT[o.factoryType] ? FACT[o.factoryType].name.ar : 'مصنعك';
     return [
       '<section class="card exportcard">',
-      '<div class="row-between"><div><h2>' + c.name + '</h2><small class="muted">' + fmt(o.qty) + ' عبوة × ' + p.name + '</small></div>' + chip('لحد يوم ' + o.expiresDay, 'warn') + '</div>',
+      '<div class="row-between"><div><h2>' + c.name + '</h2><small class="muted">حاوية كاملة · ' + fmt(o.qty) + ' عبوة · ' + containerItems(o).length + ' صنف</small></div>' + chip('لحد يوم ' + o.expiresDay, 'warn') + '</div>',
+      '<div class="contlist">' + containerItems(o).map(it => {
+        const ip = PROD[it.productId];
+        const have = factoryFinished(G, it.productId).qty;
+        return '<div class="controw"><strong>' + ip.name + '</strong><span class="muted small">' + fmt(it.qty) + ' عبوة × ' + money(it.unitPrice) + ' · جاهز ' + fmt(Math.min(have, it.qty)) + '</span></div>';
+      }).join('') + '</div>',
       '<p class="muted small">من مصنع: <b>' + fname + '</b>' + (fin.parts.length ? ' · جاهز عندك ' + fmt(fin.qty) + ' عبوة' : ' · لسه مفيش إنتاج جاهز') + '</p>',
       '<p class="muted small">العقد بالعملة: <b>' + fmt1(o.unitFx || (o.unitPrice / (o.rate || 1))) + ' ' + (o.cur || EXP(o.countryId).cur) + '</b> للوحدة · سعر الصرف النهاردة ' + fmt1(o.rate || 1) + ' ج.م · جمارك ' + Math.round((o.duty || 0) * 100) + '٪ تُخصم عند الوصول · شحن ' + fmt1(laneFreight(G, o.countryId, 1)) + ' ج.م للوحدة.</p>',
       '<div class="grid2 tight">',
@@ -3879,10 +4414,12 @@ function viewExport() {
           (plan.canMake && plan.prodDays > 60 ? ' <b>ده وقت طويل:</b> قرّب الميعاد بتوسيع خط الإنتاج أو زيادة العمال.' : '') +
           '</div>'
         : ''),
-      '<div class="rowgap">' +
-        '<button class="btn sm" data-a="acceptexport" data-v="' + o.id + '">' + (plan.missing > 0 ? 'اقبل وابدأ الإنتاج' : 'اقبل الشحنة') + '</button>' +
-        '<button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button>' +
-      '</div>',
+      '<div class="shipopts">' + (() => {
+        const so = shippingOptions(G, o);
+        return '<button class="btn sm primary" data-a="acceptexport" data-v="' + o.id + '" data-mode="line">' + (plan.missing > 0 ? 'اقبل وأنتج · ' : 'اقبل · ') + 'شركة شحن ' + money(so.line.cost) + ' · ' + so.line.days + ' يوم</button>' +
+          '<button class="btn sm ' + (so.own.ok ? '' : 'off') + '" data-a="acceptexport" data-v="' + o.id + '" data-mode="own"' + (so.own.ok ? '' : ' disabled') + '>سفني · ' + money(so.own.cost) + ' · ' + so.own.days + ' يوم' + (so.own.ok ? '' : (shipsOf(G).owned ? ' (مشغولة)' : ' (مفيش سفن)')) + '</button>';
+      })() + '</div>',
+      '<div class="rowgap"><button class="btn sm bad" data-a="refuseexport" data-v="' + o.id + '">ارفض</button></div>',
       '</section>'
     ].join('');
   }).join('');
@@ -3919,20 +4456,22 @@ function viewExport() {
     stat('عروض مستنية', pending),
     stat('شحنات في الطريق', X.ships.filter(s => s.status !== 'producing').length),
     stat('مقبول وبيتنفّذ', X.ships.filter(s => s.status === 'producing').length),
-    stat('إجمالي إيراد التصدير', money(X.totalRevenue), X.totalRevenue ? 'good' : ''),
-    stat('صافي ربح التصدير', money(X.totalProfit), X.totalProfit >= 0 ? 'good' : 'bad'),
+    stat('إجمالي إيراد التصدير', moneyS(X.totalRevenue), X.totalRevenue ? 'good' : '', moneyFull(X.totalRevenue)),
+    stat('صافي ربح التصدير', moneyS(X.totalProfit), X.totalProfit >= 0 ? 'good' : 'bad', moneyFull(X.totalProfit)),
     '</div></section>',
     made.length ? '' : '<section class="card"><h2>لسه معندكش مصنع</h2><p class="muted small">التصدير بيعتمد على إنتاج مصانعك — اشترِ مصنع وابدأ الإنتاج عشان توصلك عروض تصدير.</p><button class="btn sm" data-a="tab" data-v="factories">روح للمصانع</button></section>',
     (pending || !made.length) ? offers : '<section class="card"><p class="muted">مفيش عروض جديدة دلوقتي. العروض بتوصل كل كام يوم — وكل ما مصانعك تنتج أكتر، العروض تكبر.</p></section>',
     (producing ? '<section class="card"><h2>مقبول — بيتنفّذ</h2>' + producing + '</section>' : ''),
     '<section class="card"><h2>شحنات في الطريق</h2>' + (ships || '<p class="muted">مفيش شحنات متحركة.</p>') + '</section>',
     done ? '<section class="card"><h2>آخر الشحنات اللي وصلت</h2>' + done + '</section>' : '',
+    worldShareCard(),
+    fleetCard(),
     laneTable()
   ].join('');
 }
 
 /* ---------- render ---------- *//* ---------- render ---------- */
-const VIEWS = { home: viewHome, dash: viewDash, world: viewWorld, hr: viewHR, logistics: viewLogistics, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
+const VIEWS = { home: viewHome, dash: viewDash, group: viewGroup, world: viewWorld, hr: viewHR, logistics: viewLogistics, economy: viewEconomy, export: viewExport, products: viewProducts, suppliers: viewSuppliers, inventory: viewInventory, store: viewStore, finance: viewFinance, expansion: viewExpansion, farms: viewFarms, factories: viewFactories, goals: viewGoals, settings: viewSettings };
 function renderView() {
   el('view').innerHTML = (VIEWS[UI.tab] || viewHome)();
 }
@@ -3971,6 +4510,13 @@ function act(a, ds) {
     case 'tab': UI.tab = v; G.settings.lastTab = v; if (v !== 'store') UI.storeView = null; if (v === 'export') markExportsSeen(); renderTab(); break;
     case 'speed': G.speed = +v; render(); if (G.speed > 0) startClock(); else stopClock(); break;
     case 'nextday': G.progress = 0; advanceDay(G); render(); lastPct = -1; break;
+    case 'research': { const r = researchTech(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('التقنية خلصت', 'good'); render(); break; }
+    case 'buyprop': { const r = buyProperty(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('اتشرى', 'good'); render(); break; }
+    case 'sellprop': { const r = sellProperty(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('اتبيع بـ ' + money(r.price), 'good'); render(); break; }
+    case 'acquire': { const r = acquireRival(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('تم الاستحواذ', 'good'); render(); break; }
+    case 'buycompany': { const r = buyLogiCompany(G); if (!r.ok) toast(r.error, 'bad'); else toast('الشركة اتأسست', 'good'); render(); break; }
+    case 'logicontract': { const r = takeLogiContract(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('العقد اتوقّع', 'good'); render(); break; }
+    case 'saveholding': { const inp = document.querySelector('[data-inp="holdingname"]'); const r = renameHolding(G, inp && inp.value); if (!r.ok) toast(r.error, 'bad'); else toast('اسم المجموعة اتغير', 'good'); render(); break; }
     case 'response': { const r = takeResponse(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('الرد شغّال ' + r.days + ' يوم', 'good'); render(); break; }
     case 'hireexec': { const r = hireExec(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('اتعيّن', 'good'); render(); break; }
     case 'fireexec': { const r = fireExec(G, v); if (!r.ok) toast(r.error, 'bad'); else render(); break; }
@@ -3978,7 +4524,15 @@ function act(a, ds) {
     case 'setpos': { const r = setPositioning(G, v); if (!r.ok) toast(r.error, 'bad'); else render(); break; }
     case 'campaign': { const r = launchCampaign(G, v); if (!r.ok) toast(r.error, 'bad'); else toast('الحملة بدأت', 'good'); render(); break; }
     case 'savebrand': { const inp = document.querySelector('[data-inp="brandname"]'); const r = renameBrand(G, inp && inp.value); if (!r.ok) toast(r.error, 'bad'); else toast('اسم البراند اتغير', 'good'); render(); break; }
-    case 'buywh': { const r = buyWarehouse(G, v === 'cold'); if (!r.ok) toast(r.error, 'bad'); else toast('اتفتح المخزن', 'good'); render(); break; }
+    case 'buyship': { const r = buyShip(G); if (!r.ok) toast(r.error, 'bad'); else toast('سفينة جديدة في الأسطول', 'good'); render(); break; }
+    case 'buywh': { const q = Math.max(1, Math.floor(+ds.n || whQtyOf(v))); const mode = ds.mode || whModeOf(v);
+      const r = buyWarehouseFin(G, v, q, mode);
+      toast(r.ok ? fmt(r.qty) + ' × ' + WH[v].name + (r.mode === 'cash' ? ' اتشتروا كاش بـ ' + shortNum(r.cost) : ' — ' + WH_FINANCE[r.mode].name + ': ' + shortNum(r.cost) + ' و' + shortNum(r.daily) + ' في اليوم') + ' — سعة الخام ' + shortNum(r.cap) : r.error, r.ok ? 'good' : 'bad');
+      if (r.ok) { UI.whQty = UI.whQty || {}; UI.whQty[v] = 1; } render(); break; }
+    case 'whmode': { UI.whMode = UI.whMode || {}; UI.whMode[v] = ds.m; render(); break; }
+    case 'whset': { const q = Math.max(1, Math.floor(+ds.q || 1)); UI.whQty = UI.whQty || {}; UI.whQty[v] = q;
+      const inp = document.querySelector('input[data-inp="whqty"][data-wh="' + v + '"]'); if (inp) inp.value = q;
+      refreshWhRow(v); break; }
     case 'buytruck': { const r = buyTruck(G); if (!r.ok) toast(r.error, 'bad'); else toast('شاحنة جديدة في الأسطول', 'good'); render(); break; }
     case 'selltruck': { const r = sellTruck(G); if (!r.ok) toast(r.error, 'bad'); else toast('اتباعت بـ ' + money(r.back), 'good'); render(); break; }
     case 'setstrat': { const r = setStrategy(G, v, ds.s); if (!r.ok) toast(r.error, 'bad'); else { toast(STRAT[ds.s].short + ' · السعر بقى ' + money(r.price), 'good'); render(); } break; }
@@ -4065,7 +4619,7 @@ function act(a, ds) {
     case 'togglestore': toggleStore(G, v); render(); break;
     case 'openstore': UI.storeView = v; render(); break;
     case 'openexports': UI.tab = 'export'; G.settings.lastTab = 'export'; markExportsSeen(); save(G); render(); break;
-    case 'acceptexport': { const res = acceptExport(G, v); toast(res.ok ? 'العربون ' + money(res.deposit) + ' دخل الكاش' + (res.missing > 0 ? ' — لازم تنتج ' + fmt(res.missing) + ' عبوة قبل يوم ' + res.deadlineDay : ' — الباقي ' + money(res.balance) + ' عند الوصول') : res.error, res.ok ? 'good' : 'bad'); if (res.ok) save(G); render(); break; }
+    case 'acceptexport': { const res = acceptExport(G, v, ds.mode); toast(res.ok ? 'العربون ' + money(res.deposit) + ' دخل الكاش' + (res.missing > 0 ? ' — لازم تنتج ' + fmt(res.missing) + ' عبوة قبل يوم ' + res.deadlineDay : ' — الباقي ' + money(res.balance) + ' عند الوصول') : res.error, res.ok ? 'good' : 'bad'); if (res.ok) save(G); render(); break; }
     case 'refuseexport': { const res = refuseExport(G, v); toast(res.ok ? 'اترفض — مفيش أي تكلفة' : res.error, 'info'); if (res.ok) save(G); render(); break; }
     case 'closestore': UI.storeView = null; render(); break;
     case 'takeloan': { const r = takeLoan(G, v); toast(r.ok ? 'تم صرف ' + money(r.offer.amount) + ' — القسط ' + money(r.offer.daily) + '/يوم' : r.error, r.ok ? 'good' : 'bad'); render(); break; }
@@ -4177,7 +4731,7 @@ document.addEventListener('click', e => {
   const a = t.getAttribute('data-a');
   if (a === 'sheetbg') { if (e.target === t) { UI.cart = null; render(); } return; }
   e.preventDefault();
-  act(a, { v: t.getAttribute('data-v'), d: t.getAttribute('data-d'), i: t.getAttribute('data-i'), idx: t.getAttribute('data-idx'), pid: t.getAttribute('data-pid'), store: t.getAttribute('data-store'), q: t.getAttribute('data-q'), s: t.getAttribute('data-s') });
+  act(a, { v: t.getAttribute('data-v'), d: t.getAttribute('data-d'), i: t.getAttribute('data-i'), idx: t.getAttribute('data-idx'), pid: t.getAttribute('data-pid'), store: t.getAttribute('data-store'), q: t.getAttribute('data-q'), s: t.getAttribute('data-s'), mode: t.getAttribute('data-mode'), m: t.getAttribute('data-m') });
 });
 function cleanQtyInput(el) {
   const raw = el.value;
@@ -4193,11 +4747,18 @@ function cleanQtyInput(el) {
 document.addEventListener('input', e => {
   const t = e.target;
   if (!t.dataset || !t.dataset.inp) return;
-  if (t.dataset.inp === 'jobqty' || t.dataset.inp === 'cartqty' || t.dataset.inp === 'deptqty' || t.dataset.inp === 'rawqty') cleanQtyInput(t);
+  if (t.dataset.inp === 'jobqty' || t.dataset.inp === 'cartqty' || t.dataset.inp === 'deptqty' || t.dataset.inp === 'rawqty' || t.dataset.inp === 'whqty') cleanQtyInput(t);
   if (t.dataset.inp === 'rawqty') {
     const q = Math.max(1, Math.floor(+t.value || 0));
     UI.rawQty[t.dataset.rid] = q;
     refreshRawRow(t.dataset.rid);
+    return;
+  }
+  if (t.dataset.inp === 'whqty') {
+    const q = Math.max(1, Math.floor(+t.value || 0));
+    UI.whQty = UI.whQty || {};
+    UI.whQty[t.dataset.wh] = q;
+    refreshWhRow(t.dataset.wh);
     return;
   }
   if (t.dataset.inp === 'cartqty' || t.dataset.inp === 'deptqty') {
@@ -4306,7 +4867,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
   window.SOUQ = { FACTORIES, RAWS, RECIPES, PRODUCTS, FACT, RECIPE, RAW, PROD, G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, jobRemaining, jobEta, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, finishedGroups, groupValue, deliverGroup, sellGroup, deliverAllGroups, sellAllGroups, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, exportPlan, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
-  Object.assign(window.SOUQ, { EVENTS, takeResponse, responseActive, activeEvents, RESPONSES, rivalsOf, stepRivals, rivalPressure, myShare, hedgeRate, unitCostFor, supplierFee, hireExec, fireExec, promoteExec, execBonus, execPayroll, EXECS, brandOf, setPositioning, renameBrand, launchCampaign, stepBrand, brandDemand, CAMPAIGNS, POSITIONS, exportPayout, fxRate, laneOf, laneFreight, stepFx, buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals });
+  Object.assign(window.SOUQ, { exportMoney, containerItems, exportPlan, shipsOf, buyShip, shipCapacity, shipsBusy, shippingOptions, shipUpkeep, SHIP, exportShare, EVENTS, TECHS, TECH, researchTech, techBonus, rndOf, hasTech, PROPERTIES, buyProperty, sellProperty, propertyRent, propertyValue, propsOf, holdingOf, renameHolding, acquireRival, acquisitionCost, acquisitionBonus, logiCompanyOf, buyLogiCompany, takeLogiContract, logiCompanyIncome, LOGI_CONTRACTS, takeResponse, responseActive, activeEvents, RESPONSES, rivalsOf, stepRivals, rivalPressure, myShare, hedgeRate, unitCostFor, supplierFee, hireExec, fireExec, promoteExec, execBonus, execPayroll, EXECS, brandOf, setPositioning, renameBrand, launchCampaign, stepBrand, brandDemand, CAMPAIGNS, POSITIONS, exportPayout, fxRate, laneOf, laneFreight, stepFx, buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals, shortNum, moneyFull, WH_TYPES, WH, whCount, whTotal, whCost, whQtyOf, refreshWhRow, WH_FINANCE, whFinance, buyWarehouseFin, whDebts, whDebtBalance, whDebtDaily, payWarehouseDebts });
 })();
 
 </script>
