@@ -349,6 +349,9 @@ input[type=number]{-moz-appearance:textfield}
 .paymodes .echip{font-size:11.5px;padding:6px 9px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--ink)}
 .paymodes .echip.on{background:var(--green);color:#fff;border-color:var(--green)}
 
+.nowrap{white-space:nowrap}
+.qbuy input{width:88px;font-size:13px}
+
 </style>
 </head>
 <body>
@@ -577,7 +580,16 @@ const WH_TYPES = [
   { id: 'cold_s', name: 'مخزن تبريد صغير', cold: true, cap: 60000, cost: 95000, rent: 380 },
   { id: 'cold_m', name: 'مخزن تبريد متوسط', cold: true, cap: 300000, cost: 420000, rent: 1600 },
   { id: 'cold_l', name: 'مخزن تبريد كبير', cold: true, cap: 1500000, cost: 1900000, rent: 7000 },
-  { id: 'cold_xl', name: 'مخزن تبريد ضخم', cold: true, cap: 8000000, cost: 9200000, rent: 32000 }
+  { id: 'cold_xl', name: 'مخزن تبريد ضخم', cold: true, cap: 8000000, cost: 9200000, rent: 32000 },
+  /* the late-game tiers: a player moving billions of units must never run out
+     of storage he can afford */
+  { id: 'dry_1', name: 'مستودع إقليمي', cold: false, cap: 250000000, cost: 70000000, rent: 210000 },
+  { id: 'dry_2', name: 'مستودع وطني', cold: false, cap: 1000000000, cost: 260000000, rent: 780000 },
+  { id: 'dry_3', name: 'مستودع قاري', cold: false, cap: 5000000000, cost: 1200000000, rent: 3600000 },
+  { id: 'dry_4', name: 'مستودع عالمي', cold: false, cap: 25000000000, cost: 5500000000, rent: 16000000 },
+  { id: 'cold_1', name: 'تبريد إقليمي', cold: true, cap: 40000000, cost: 40000000, rent: 120000 },
+  { id: 'cold_2', name: 'تبريد وطني', cold: true, cap: 200000000, cost: 180000000, rent: 540000 },
+  { id: 'cold_3', name: 'تبريد قاري', cold: true, cap: 1000000000, cost: 900000000, rent: 2700000 }
 ];
 const WH = {}; WH_TYPES.forEach(t => { WH[t.id] = t; });
 const LOGI = {
@@ -1175,7 +1187,7 @@ function shippingOptions(G, offer) {
 }
 
 /* ================= Souq Empire — core engine ================= */
-const BUILD = 'souq-empire v1.0 · rebuild · 02 Jan 03:05 · 5116be39';
+const BUILD = 'souq-empire v1.0 · rebuild · 02 Jan 03:09 · 5017b8e1';
 
 const CFG = {
   dayMs: 60000,
@@ -2596,6 +2608,25 @@ const BRANCH_GROWTH = 1.75;
 function branchCostAt(n) { return Math.round(CFG.branchCost * Math.pow(BRANCH_GROWTH, Math.max(0, n)) / 1000) * 1000; }
 function nextBranchCost(G) { return branchCostAt(branchCount(G)); }
 function canOpenBranch(G) { return G.stage >= 2; }
+/* A branch is a project. Buying it means land + construction + fit-out, all
+   priced by the city; leasing it means a daily rent and no capital tied up.
+   The project size still follows the branch formula, so the tenth branch is
+   far dearer than the first whichever way he pays. */
+function branchProject(G, govId) {
+  const gov = GOV[govId] || GOV[HOME_GOV];
+  const n = branchCount(G);
+  const scale = (gov ? gov.demand : 1) * (gov ? gov.comp : 1);
+  const project = Math.round(branchCostAt(n) * scale);
+  const land = Math.round(project * 0.45);
+  const build = Math.round(project * 0.4);
+  const fitout = project - land - build;
+  const rent = Math.round((gov ? gov.rent : 300) * 1.6);
+  return { gov: gov ? gov.id : HOME_GOV, name: gov ? gov.name : '', land, build, fitout, own: land + build + fitout, rent, util: gov ? gov.util : 90, demand: gov ? gov.demand : 1 };
+}
+function buyoutPrice(G, store) {
+  const p = branchProject(G, store.gov || HOME_GOV);
+  return Math.round(p.own * 0.85);
+}
 function uniqueBranchName(G, gov) {
   const same = G.stores.filter(s => !s.isMain && s.gov === gov.id).length;
   return 'فرع ' + gov.name + (same ? ' ' + (same + 1) : '');
@@ -2609,30 +2640,49 @@ function renameStore(G, storeId, name) {
   save(G);
   return { ok: true, name: clean };
 }
-function openBranch(G, govId) {
+function openBranch(G, govId, mode) {
   const gov = GOV[govId || HOME_GOV];
   if (!gov) return { ok: false, error: 'المحافظة مش موجودة.' };
   if (G.stage < 2) return { ok: false, error: 'الفروع بتتفتح في المرحلة الثانية.' };
-  const cost = nextBranchCost(G);
+  const lease = mode === 'lease';
+  const p = branchProject(G, gov.id);
+  const cost = lease ? 0 : p.own;
   if (G.cash < cost) return { ok: false, error: 'محتاج ' + money(cost) + '.' };
-  G.cash -= cost;
-  ledger(G, 'inv', cost, 'فرع جديد');
+  if (cost) { G.cash -= cost; ledger(G, 'inv', cost, 'فرع جديد — أرض وبناء وتجهيز'); }
   const n = branchCount(G) + 1;
   const b = newStore('branch' + n, uniqueBranchName(G, gov), false, CFG.branchDemand * gov.demand);
   b.gov = gov.id;
-  b.rent = gov.rent;
+  b.owned = !lease;
+  b.rent = lease ? p.rent : 0;
   b.util = gov.util;
   b.comp = gov.comp;
   b.loves = gov.loves;
   b.weak = gov.weak;
   b.paid = cost;
+  b.project = p;
   b.rep = 55;
   b.tier = 'grocery';
   G.stores.push(b);
-  notify(G, 'good', 'الفرع ' + n + ' اتفتح في ' + gov.name + ' — سعة ' + CFG.branchCapBase + ' وحدة، إيجار وفواتير ' + money(gov.rent + gov.util) + '/اليوم. كارت الفرع في تاب المتاجر.');
+  notify(G, 'good', 'الفرع ' + n + ' اتفتح في ' + gov.name + (lease ? ' بالإيجار — ' + money(p.rent + gov.util) + '/اليوم' : ' ملكك — ' + money(cost) + ' أرض وبناء وتجهيز، ومفيش إيجار') + '. كارت الفرع في تاب المتاجر.');
   checkObjectives(G);
   save(G);
-  return { ok: true, cost, name: b.name };
+  return { ok: true, cost, name: b.name, owned: !lease, rent: b.rent };
+}
+/* buying the branch he already leases, at today's price */
+function buyoutBranch(G, storeId) {
+  const st = G.stores.find(x => x.id === storeId);
+  if (!st) return { ok: false, error: 'الفرع مش موجود.' };
+  if (st.owned) return { ok: false, error: 'الفرع ده ملكك أصلاً.' };
+  const price = buyoutPrice(G, st);
+  if (G.cash < price) return { ok: false, error: 'محتاج ' + money(price) + ' ومفيش غير ' + money(G.cash) + '.' };
+  G.cash = Math.round((G.cash - price) * 100) / 100;
+  ledger(G, 'inv', price, 'شراء فرع ' + st.name);
+  st.owned = true;
+  st.rent = 0;
+  st.paid = (st.paid || 0) + price;
+  notify(G, 'good', st.name + ' بقى ملكك — ' + money(price) + ' ومفيش إيجار من النهاردة.');
+  save(G);
+  return { ok: true, price };
 }
 
 /* farm */
@@ -3389,27 +3439,33 @@ function deptSheet() {
 function govDemandIndex(g) { return g.demand; }
 function govCompLabel(c) { return c >= 1.08 ? 'منافسة قوية' : c >= 0.98 ? 'منافسة متوسطة' : 'منافسة هادية'; }
 function govPicker() {
-  const cost = nextBranchCost(G);
   const list = GOVS.slice().sort((a, b) => b.demand - a.demand);
   const rows = list.map(g => {
     const home = g.id === HOME_GOV;
+    const p = branchProject(G, g.id);
+    const afford = G.cash >= p.own;
     return '<div class="govrow">' +
       '<div class="govhead"><strong>' + g.name + '</strong>' + (home ? chip('سوق البيت', 'gold') : '') + '</div>' +
       '<p class="muted small">' + g.note + '</p>' +
       '<div class="govmeta">' +
       '<span>طلب <b>×' + g.demand.toFixed(2) + '</b></span>' +
-      '<span>إيجار+فواتير <b>' + shortNum(g.rent + g.util) + '</b>/اليوم</span>' +
       '<span><b>' + govCompLabel(g.comp) + '</b> ×' + g.comp.toFixed(2) + '</span>' +
       '</div>' +
-      '<div class="govmeta"><span>بيبيع أكتر: <b>' + g.loves.map(k => CATNAME[k]).join('، ') + '</b></span></div>' +
-      '<button class="btn sm" data-a="openbranch" data-v="' + g.id + '">افتح هنا · ' + shortNum(cost) + '</button>' +
+      '<div class="govmeta">' +
+      '<span>أرض <b>' + shortNum(p.land) + '</b> · بناء <b>' + shortNum(p.build) + '</b> · تجهيز <b>' + shortNum(p.fitout) + '</b></span>' +
+      '</div>' +
+      '<div class="govmeta"><span>إيجار الفرع <b>' + shortNum(p.rent) + '</b>/اليوم + فواتير <b>' + shortNum(p.util) + '</b></span></div>' +
+      '<div class="rowgap">' +
+      '<button class="btn sm' + (afford ? ' primary' : ' off') + '" data-a="openbranch" data-v="' + g.id + '" data-mode="own">امتلكه · ' + shortNum(p.own) + '</button>' +
+      '<button class="btn sm" data-a="openbranch" data-v="' + g.id + '" data-mode="lease">استأجره · ' + shortNum(p.rent) + '/يوم</button>' +
+      '</div>' +
       '</div>';
   }).join('');
   return [
     '<div class="sheet" data-a="sheetbg">',
     '<div class="sheetbox">',
-    '<div class="sheethead"><h2>افتح فرع — اختار المحافظة</h2><button class="closebtn" data-a="closepick">إغلاق</button></div>',
-    '<p class="muted small">التكلفة ' + money(cost) + ' · سعة ' + CFG.branchCapBase + ' وحدة · الطلب في الفرع 90% من طلب متجرك الأساسي مضروب في طلب المحافظة. المنافسة بتقلل الطلب الفعلي.</p>',
+    '<div class="sheethead"><h2>افتح فرع — اختار المحافظة وطريقة التملك</h2><button class="closebtn" data-a="closepick">إغلاق</button></div>',
+    '<p class="muted small">الامتلاك: أرض + بناء + تجهيز مرة واحدة، ومفيش إيجار بعدها. الإيجار: من غير كابيتال، بس مبلغ يومي في المصروفات. السعر بيكبر مع كل فرع جديد، وبيختلف من محافظة لمحافظة.</p>',
     '<div class="sheetbody">' + rows + '</div>',
     '</div></div>'
   ].join('');
@@ -4048,14 +4104,15 @@ function viewExpansion() {
           const g = GOV[st.gov];
           const t = tierOf(st), next = TIER_NEXT[st.tier || 'grocery'];
           return '<div class="warnrow"><div><strong>' + st.name + '</strong><small class="muted small">' + (g ? g.name : '—') + ' · ' + t.name + ' · صافي أمس ' + shortNum(st.lastNet) + ' · إيجار ' + money(st.rent + st.util) + '</small>' +
+            '<div class="rowgap">' + (st.owned ? chip('ملكك — مفيش إيجار', 'good') : chip('بالإيجار ' + shortNum(st.rent) + '/يوم', 'warn') + (st.owned ? '' : '<button class="mini" data-a="buyoutbranch" data-v="' + st.id + '">اشتريه · ' + shortNum(buyoutPrice(G, st)) + '</button>')) + '</div>' +
             (st.upgrading ? '<div class="muted small">ترقية لـ' + TIER[st.upgrading.to].name + ' · باقي ' + st.upgrading.daysLeft + ' يوم</div>'
               : next ? '<button class="mini" data-a="tierup" data-store="' + st.id + '">رقّي لـ' + TIER[next].name + ' · ' + shortNum(tierCost(G, st)) + '</button>' : '') +
             '</div></div>';
         }).join('')
-      : '<p class="muted small">مفيش فروع لسه. أول فرع بـ ' + money(branchCostAt(0)) + '، وكل فرع جديد أغلى من اللي قبله.</p>',
+      : '<p class="muted small">مفيش فروع لسه. أول فرع بيبدأ من ' + shortNum(branchCostAt(0)) + '، وكل فرع جديد أغلى من اللي قبله بكتير.</p>',
     canOpenBranch(G)
       ? '<button class="btn primary" data-a="pickgov">افتح فرع جديد · ' + money(nextBranchCost(G)) + '</button>' +
-        '<p class="muted small">مفيش حد أقصى — كل فرع جديد أغلى 60% من اللي قبله: ' + [0,1,2,3,4].map(i => shortNum(branchCostAt(i))).join(' ← ') + ' ← …</p>'
+        '<p class="muted small">مفيش حد أقصى — سعر الفرع = 20,000 × 1.75^(عدد الفروع): ' + [0,1,2,3,4].map(i => shortNum(branchCostAt(i))).join(' ← ') + ' ← … والسعر بيختلف من محافظة لمحافظة حسب الطلب والمنافسة.</p>'
       : '<p class="muted small">الفروع بتتفتح في المرحلة الثانية.</p>',
     '</section>',
     '<section class="card"><h2>التعبئة التلقائية للمتجر الأساسي</h2>',
@@ -4194,7 +4251,7 @@ function viewFactories() {
     const q = rawQtyOf(r.id);
     return '<div class="cartrow rawrow">' +
       '<div class="rawhead">' +
-        '<div class="rawinfo"><strong>' + r.name.ar + '</strong><small>' + r.price + ' ج.م للوحدة · عندك <span data-have="' + r.id + '">' + fmt1(G.rawStock[r.id] || 0) + '</span></small></div>' +
+        '<div class="rawinfo"><strong>' + r.name.ar + '</strong><small>' + r.price + ' ج.م للوحدة · عندك <span class="nowrap" data-have="' + r.id + '">' + shortNum(G.rawStock[r.id] || 0) + '</span></small></div>' +
         '<div class="qbuy"><input type="text" inputmode="numeric" autocomplete="off" data-inp="rawqty" data-rid="' + r.id + '" value="' + q + '">' +
         '<button class="btn sm" data-a="buyraw" data-v="' + r.id + '" data-buy="' + r.id + '">' + rawBuyLabel(r.id, q) + '</button></div>' +
       '</div>' +
@@ -4294,7 +4351,7 @@ function refreshRawRow(id) {
   const btn = document.querySelector('[data-buy="' + id + '"]');
   if (btn) btn.textContent = rawBuyLabel(id, q);
   const have = document.querySelector('[data-have="' + id + '"]');
-  if (have) have.textContent = fmt1(G.rawStock[id] || 0);
+  if (have) have.textContent = shortNum(G.rawStock[id] || 0);
   const tot = document.querySelector('[data-rawtotal]');
   if (tot) tot.textContent = rawTotalText();
 }
@@ -4571,10 +4628,15 @@ function act(a, ds) {
     }
     case 'closepick': UI.pickGov = false; render(); break;
     case 'openbranch': {
-      const res = openBranch(G, v);
-      if (res.ok) { UI.pickGov = false; toast(res.name + ' اتفتح · ' + money(res.cost), 'good'); }
+      const res = openBranch(G, v, ds.mode || 'own');
+      if (res.ok) { UI.pickGov = false; toast(res.name + ' اتفتح ' + (res.owned ? 'ملكك · ' + shortNum(res.cost) : 'بالإيجار · ' + shortNum(res.rent) + '/يوم'), 'good'); }
       else toast(res.error, 'bad');
       render(); break;
+    }
+    case 'buyoutbranch': {
+      const r = buyoutBranch(G, v);
+      toast(r.ok ? 'الفرع بقى ملكك بـ ' + shortNum(r.price) + ' ومفيش إيجار' : r.error, r.ok ? 'good' : 'bad');
+      if (r.ok) render(); break;
     }
     case 'sheetbg': if (ds.target === 'sheetbg') { UI.cart = null; UI.pickGov = false; UI.deptCart = null; render(); } break;
     case 'cartcat': UI.cart.cat = v; renderSheet(); break;
@@ -4867,7 +4929,7 @@ function stopClock() { if (rafId !== null) { cancelAnimationFrame(rafId); rafId 
   window.addEventListener('orientationchange', () => setTimeout(measureNav, 200));
   if (G.speed > 0) startClock();
   window.SOUQ = { FACTORIES, RAWS, RECIPES, PRODUCTS, FACT, RECIPE, RAW, PROD, G: () => G, set: g => { G = g; render(); }, render, advanceDay, demandAt, serviceCap, bookValues, newGame, CFG, netWorth, autoRestock, APPL, APP, APPL_SUP, orderDept, deptCap, deptSpace, deptUnits, deptValue, deptDemand, deptDailyCap, deptQty, deptOpen, cropValue, bestCrop, harvestValue, harvestYield, factoryCapacity, jobRemaining, jobEta, maxWorkers, lineCost, qualityCost, setFactoryWorkers, expandLine, improveQuality, cancelJob, toggleAutoSell, finishedValue, deliverFinished, sellFinished, FACTORY_WAGE, LINE_COST, QUALITY_COST, openBranch, nextBranchCost, canOpenBranch, branchCount, branchCostAt, uniqueBranchName, renameStore, GOVS, GOV, autoFillOn, autoFillSource, autoFillStore, hasManager, shortFor, lowStockNow, placeOrder, setPrice, buyUpgrade, hire, expandStage2, buyFarm, plantCrop, harvest, buyFactory, startJob, buyRaw, toggleAutoRestock, takeLoan, repayLoan, loanOffers, loanPayoff, loanOfferById, avgDailyNet, loanLimit, buyPromo, buyLoyalty, buyIrrigation, buyMachinery, hireFarmWorker, storeCap, invUnits, finishedGroups, groupValue, deliverGroup, sellGroup, deliverAllGroups, sellAllGroups, PROD, SUPPLIERS, storeById, save, exportUnlocked, exportStock, exportPlan, factoryFinished, factoryProducts, takeFactoryFinished, acceptExport, refuseExport, maybeExportOffer, settleExports, makeExportOffer, newExports, EXPORT_COUNTRIES, avgRep };
-  Object.assign(window.SOUQ, { exportMoney, containerItems, exportPlan, shipsOf, buyShip, shipCapacity, shipsBusy, shippingOptions, shipUpkeep, SHIP, exportShare, EVENTS, TECHS, TECH, researchTech, techBonus, rndOf, hasTech, PROPERTIES, buyProperty, sellProperty, propertyRent, propertyValue, propsOf, holdingOf, renameHolding, acquireRival, acquisitionCost, acquisitionBonus, logiCompanyOf, buyLogiCompany, takeLogiContract, logiCompanyIncome, LOGI_CONTRACTS, takeResponse, responseActive, activeEvents, RESPONSES, rivalsOf, stepRivals, rivalPressure, myShare, hedgeRate, unitCostFor, supplierFee, hireExec, fireExec, promoteExec, execBonus, execPayroll, EXECS, brandOf, setPositioning, renameBrand, launchCampaign, stepBrand, brandDemand, CAMPAIGNS, POSITIONS, exportPayout, fxRate, laneOf, laneFreight, stepFx, buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, renameStore, refreshCartTotals, refreshDeptTotals, shortNum, moneyFull, WH_TYPES, WH, whCount, whTotal, whCost, whQtyOf, refreshWhRow, WH_FINANCE, whFinance, buyWarehouseFin, whDebts, whDebtBalance, whDebtDaily, payWarehouseDebts });
+  Object.assign(window.SOUQ, { branchProject, buyoutBranch, buyoutPrice, openBranch, exportMoney, containerItems, exportPlan, shipsOf, buyShip, shipCapacity, shipsBusy, shippingOptions, shipUpkeep, SHIP, exportShare, EVENTS, TECHS, TECH, researchTech, techBonus, rndOf, hasTech, PROPERTIES, buyProperty, sellProperty, propertyRent, propertyValue, propsOf, holdingOf, renameHolding, acquireRival, acquisitionCost, acquisitionBonus, logiCompanyOf, buyLogiCompany, takeLogiContract, logiCompanyIncome, LOGI_CONTRACTS, takeResponse, responseActive, activeEvents, RESPONSES, rivalsOf, stepRivals, rivalPressure, myShare, hedgeRate, unitCostFor, supplierFee, hireExec, fireExec, promoteExec, execBonus, execPayroll, EXECS, brandOf, setPositioning, renameBrand, launchCampaign, stepBrand, brandDemand, CAMPAIGNS, POSITIONS, exportPayout, fxRate, laneOf, laneFreight, stepFx, buyWarehouse, buyTruck, sellTruck, rawCap, coldCap, fleetCap, deliveryEta, orderFee, transportFee, logisticsDaily, logiOf, LOGI, nextWarehouseCost, TIERS, TIER, TIER_NEXT, tierOf, tierCost, tierAllows, startTierUpgrade, branchCostAt, branchProject, buyoutBranch, buyoutPrice, renameStore, refreshCartTotals, refreshDeptTotals, shortNum, moneyFull, WH_TYPES, WH, whCount, whTotal, whCost, whQtyOf, refreshWhRow, WH_FINANCE, whFinance, buyWarehouseFin, whDebts, whDebtBalance, whDebtDaily, payWarehouseDebts });
 })();
 
 </script>
